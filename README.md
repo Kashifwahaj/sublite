@@ -36,12 +36,11 @@ Install to `/Applications`:
 cp -R SubLite.app /Applications/
 ```
 
-## Create a `.dmg` to Share
+## Create a `.dmg` & `.zip` to Share
+
+Run the packaging script to build `SubLite.app` and generate shareable `SubLite.dmg` and `SubLite.zip` files in the project folder:
 
 ```bash
-mkdir -p dmg_stage
-cp -R SubLite.app dmg_stage/
-ln -s /Applications dmg_stage/Applications
-hdiutil create -volname "SubLite" -srcfolder dmg_stage -ov -format UDZO SubLite.dmg
-rm -rf dmg_stage
+chmod +x ship.sh
+./ship.sh
 ```

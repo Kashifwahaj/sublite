@@ -1,5 +1,8 @@
 # Build artifacts
 SubLite.app/
+*.dmg
+*.zip
+dmg_stage/
 *.dSYM/
 *.o
 .build/

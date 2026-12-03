@@ -1,6 +1,6 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private var windowControllers: [EditorWindowController] = []
     private var pendingURLs: [URL] = []
     private var hasFinishedLaunching = false
@@ -187,10 +187,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         fileMenu.addItem(newWindowItem)
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Open File...", action: #selector(openFileDialog), keyEquivalent: "o")
+        fileMenu.addItem(withTitle: "Quick Open...", action: #selector(quickOpen), keyEquivalent: "p")
         let openFolderItem = NSMenuItem(title: "Open Folder...", action: #selector(openFolderDialog), keyEquivalent: "O")
         openFolderItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(openFolderItem)
         fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "Auto Save", action: #selector(toggleAutoSave), keyEquivalent: "")
         fileMenu.addItem(withTitle: "Save", action: #selector(saveFile), keyEquivalent: "s")
         let saveAsItem = NSMenuItem(title: "Save As...", action: #selector(saveFileAs), keyEquivalent: "S")
         saveAsItem.keyEquivalentModifierMask = [.command, .shift]
@@ -279,6 +281,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func zoomIn() { activeEditorController?.zoomIn() }
     @objc private func zoomOut() { activeEditorController?.zoomOut() }
     @objc private func resetZoom() { activeEditorController?.resetZoom() }
+    @objc private func quickOpen() { activeEditorController?.showQuickOpen() }
+    @objc private func toggleAutoSave() { activeEditorController?.toggleAutoSave() }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleAutoSave) {
+            let enabled = activeEditorController?.isAutoSaveEnabled ?? true
+            menuItem.state = enabled ? .on : .off
+        }
+        return true
+    }
 
     @objc private func openFileDialog() {
         let controller = activeEditorController ?? {

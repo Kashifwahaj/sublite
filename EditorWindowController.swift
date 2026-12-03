@@ -106,12 +106,22 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let openInBrowserBtn = HandCursorButton(title: "  Open in Browser  ", target: nil, action: nil)
     private let editorDragHandle = DragGripView(tooltip: "Drag Editor to Reposition")
     private let dropPreviewView = NSView()
+    private let quickOpenPanel = QuickOpenPanel()
     private var extraTerminals: [TerminalView] = []
     private weak var draggedPane: NSView?
     private var pendingHoveredRegion: TerminalDockPosition?
     private var isSidebarOnRight = false
     private var isWordWrapEnabled = false
     private var terminalDockPosition: TerminalDockPosition = .bottom
+
+    var isAutoSaveEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: "SubLite.AutoSaveEnabled") == nil { return true }
+            return UserDefaults.standard.bool(forKey: "SubLite.AutoSaveEnabled")
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "SubLite.AutoSaveEnabled") }
+    }
+    private var autoSaveWorkItem: DispatchWorkItem?
 
     // MARK: - Multi-Window State & Callbacks
     var onOpenFoldersInNewWindows: (([URL]) -> Void)?
@@ -408,7 +418,25 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         dropPreviewView.isHidden = true
         root.addSubview(dropPreviewView)
 
+        quickOpenPanel.translatesAutoresizingMaskIntoConstraints = false
+        quickOpenPanel.isHidden = true
+        quickOpenPanel.onSelectFile = { [weak self] url in self?.openFile(url) }
+        quickOpenPanel.onClose = { [weak self] in
+            guard let self = self else { return }
+            self.window?.makeFirstResponder(self.textView)
+        }
+        root.addSubview(quickOpenPanel)
+
+        let quickOpenWidth = quickOpenPanel.widthAnchor.constraint(equalToConstant: 560)
+        quickOpenWidth.priority = .defaultHigh
+
         NSLayoutConstraint.activate([
+            quickOpenPanel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            quickOpenPanel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            quickOpenWidth,
+            quickOpenPanel.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
+            quickOpenPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
+
             splitView.topAnchor.constraint(equalTo: root.topAnchor),
             splitView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             splitView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -426,9 +454,52 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     // MARK: - Lifecycle Cleanup
     func prepareForClose() {
+        autoSaveWorkItem?.cancel()
+        performAutoSave()
         terminalView.stopAllSessions()
         for t in extraTerminals {
             t.stopAllSessions()
+        }
+    }
+
+    func showQuickOpen() {
+        if !quickOpenPanel.isHidden {
+            quickOpenPanel.closePalette()
+            return
+        }
+        if currentFolderURL == nil, let dir = currentFileURL?.deletingLastPathComponent() {
+            quickOpenPanel.indexFolder(dir)
+        }
+        quickOpenPanel.openPalette()
+    }
+
+    func toggleAutoSave() {
+        isAutoSaveEnabled.toggle()
+        if isAutoSaveEnabled {
+            performAutoSave()
+        } else {
+            autoSaveWorkItem?.cancel()
+        }
+    }
+
+    private func scheduleAutoSave() {
+        guard isAutoSaveEnabled, currentFileURL != nil else { return }
+        autoSaveWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.performAutoSave()
+        }
+        autoSaveWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: item)
+    }
+
+    private func performAutoSave() {
+        guard isAutoSaveEnabled, isDirty, let url = currentFileURL else { return }
+        do {
+            try textView.string.write(to: url, atomically: true, encoding: .utf8)
+            isDirty = false
+            updateChrome()
+        } catch {
+            // Ignore transient auto-save errors; user can still save manually
         }
     }
 
@@ -545,6 +616,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             currentFileURL = url
             currentLanguage = CodeLanguage.detect(from: url)
             isDirty = false
+            autoSaveWorkItem?.cancel()
+            quickOpenPanel.recordRecentFile(url)
             textView.string = content
             lineNumberView.invalidateLineCache()
             applyHighlighting()
@@ -566,6 +639,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         window?.title = url.lastPathComponent
         fileTree.containerView.isHidden = false
         fileTree.loadFolder(url)
+        quickOpenPanel.indexFolder(url)
         splitView.setPosition(220, ofDividerAt: 0)
         if !terminalView.isHidden {
             terminalView.setWorkingDirectory(url)
@@ -1010,6 +1084,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         isDirty = true
         updateChrome()
         scheduleHighlighting()
+        scheduleAutoSave()
         if !findBar.isHidden {
             performSearch(query: findBar.findField.stringValue, caseSensitive: findBar.isCaseSensitive)
         }
