@@ -16,7 +16,7 @@ final class FindReplaceBar: NSView, NSTextFieldDelegate {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(hex: 0x1E1F1C).cgColor
+        layer?.backgroundColor = Theme.sidebarBg.cgColor
         setupUI()
     }
 

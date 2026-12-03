@@ -37,13 +37,36 @@ final class FileNode {
 }
 
 final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    let containerView = NSView()
     let scrollView = NSScrollView()
     let outlineView = NSOutlineView()
+    private let headerLabel = NSTextField(labelWithString: "EXPLORER")
+    private let openBtn = NSButton(title: "Open Folder…", target: nil, action: nil)
     private var rootNode: FileNode?
     var onSelectFile: ((URL) -> Void)?
+    var onOpenFolderRequested: (() -> Void)?
 
     override init() {
         super.init()
+        containerView.wantsLayer = true
+        containerView.layer?.backgroundColor = Theme.sidebarBg.cgColor
+
+        headerLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        headerLabel.textColor = Theme.gutterText
+        headerLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        openBtn.bezelStyle = .rounded
+        openBtn.controlSize = .mini
+        openBtn.font = NSFont.systemFont(ofSize: 10)
+        openBtn.target = self
+        openBtn.action = #selector(openFolderClicked)
+        openBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let header = NSView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(headerLabel)
+        header.addSubview(openBtn)
+
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("FileColumn"))
         column.title = "Folder"
         outlineView.addTableColumn(column)
@@ -62,10 +85,37 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         scrollView.drawsBackground = true
         scrollView.backgroundColor = Theme.sidebarBg
         scrollView.borderType = .noBorder
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        containerView.addSubview(header)
+        containerView.addSubview(scrollView)
+
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: containerView.topAnchor),
+            header.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: 28),
+
+            headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
+            headerLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            openBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
+            openBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: header.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor)
+        ])
+    }
+
+    @objc private func openFolderClicked() {
+        onOpenFolderRequested?()
     }
 
     func loadFolder(_ url: URL) {
         rootNode = FileNode(url: url)
+        headerLabel.stringValue = url.lastPathComponent.uppercased()
         outlineView.reloadData()
         if let root = rootNode {
             outlineView.expandItem(root)
@@ -122,9 +172,22 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             return v
         }()
 
-        let prefix = node.isDirectory ? "▸ " : "  "
+        let isExpanded = node.isDirectory && outlineView.isItemExpanded(node)
+        let prefix = node.isDirectory ? (isExpanded ? "▾ " : "▸ ") : "  "
         cell.textField?.stringValue = prefix + node.name
         cell.textField?.textColor = node.isDirectory ? Theme.typeOrTag : Theme.text
         return cell
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        if let item = notification.userInfo?["NSObject"] {
+            outlineView.reloadItem(item, reloadChildren: false)
+        }
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        if let item = notification.userInfo?["NSObject"] {
+            outlineView.reloadItem(item, reloadChildren: false)
+        }
     }
 }

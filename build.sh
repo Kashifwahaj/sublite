@@ -15,6 +15,7 @@ swiftc -O -swift-version 5 \
     LineNumberRulerView.swift \
     FileTreeController.swift \
     FindReplaceBar.swift \
+    TerminalView.swift \
     EditorWindowController.swift \
     main.swift \
     -framework AppKit \

@@ -42,23 +42,24 @@ enum CodeLanguage: String, CaseIterable {
     }
 }
 
+// One Dark Pro — high-contrast, low-eye-strain palette
 struct Theme {
-    static let background   = NSColor(hex: 0x272822)
-    static let sidebarBg    = NSColor(hex: 0x1E1F1C)
-    static let statusBg     = NSColor(hex: 0x1A1B18)
-    static let gutterBg     = NSColor(hex: 0x272822)
-    static let gutterText   = NSColor(hex: 0x75715E)
-    static let text         = NSColor(hex: 0xF8F8F2)
-    static let keyword      = NSColor(hex: 0xF92672) // Pink/Red
-    static let string       = NSColor(hex: 0xE6DB74) // Yellow
-    static let number       = NSColor(hex: 0xAE81FF) // Purple
-    static let comment      = NSColor(hex: 0x75715E) // Muted Olive
-    static let function     = NSColor(hex: 0xA6E22E) // Green
-    static let typeOrTag    = NSColor(hex: 0x66D9EF) // Cyan
-    static let attribute    = NSColor(hex: 0xA6E22E) // Green
-    static let selection    = NSColor(hex: 0x49483E)
-    static let findMatch    = NSColor(hex: 0xFFE792, alpha: 0.35)
-    static let activeMatch  = NSColor(hex: 0xFD971F, alpha: 0.65)
+    static let background   = NSColor(hex: 0x282C34)
+    static let sidebarBg    = NSColor(hex: 0x21252B)
+    static let statusBg     = NSColor(hex: 0x1D2026)
+    static let gutterBg     = NSColor(hex: 0x282C34)
+    static let gutterText   = NSColor(hex: 0x5C6370)
+    static let text         = NSColor(hex: 0xABB2BF)
+    static let keyword      = NSColor(hex: 0xC678DD) // Purple
+    static let string       = NSColor(hex: 0x98C379) // Green
+    static let number       = NSColor(hex: 0xD19A66) // Orange
+    static let comment      = NSColor(hex: 0x5C6370) // Muted Gray
+    static let function     = NSColor(hex: 0x61AFEF) // Blue
+    static let typeOrTag    = NSColor(hex: 0xE5C07B) // Gold
+    static let attribute    = NSColor(hex: 0xD19A66) // Orange
+    static let selection    = NSColor(hex: 0x3E4451)
+    static let findMatch    = NSColor(hex: 0xE5C07B, alpha: 0.28)
+    static let activeMatch  = NSColor(hex: 0xD19A66, alpha: 0.55)
 }
 
 final class SyntaxHighlighter {

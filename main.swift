@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "b")
+        viewMenu.addItem(withTitle: "Toggle Terminal", action: #selector(toggleTerminal), keyEquivalent: "`")
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn), keyEquivalent: "+")
         let zoomInEq = NSMenuItem(title: "Zoom In", action: #selector(zoomIn), keyEquivalent: "=")
@@ -111,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func findNext() { editorController?.stepMatch(delta: 1) }
     @objc private func findPrevious() { editorController?.stepMatch(delta: -1) }
     @objc private func toggleSidebar() { editorController?.toggleSidebar() }
+    @objc private func toggleTerminal() { editorController?.toggleTerminal() }
     @objc private func zoomIn() { editorController?.zoomIn() }
     @objc private func zoomOut() { editorController?.zoomOut() }
     @objc private func resetZoom() { editorController?.resetZoom() }

@@ -52,10 +52,12 @@ final class EditorTextView: NSTextView {
 
 final class EditorWindowController: NSWindowController, NSTextViewDelegate {
     private let splitView = NSSplitView()
+    private let rightSplitView = NSSplitView()
     private let fileTree = FileTreeController()
     private let editorScrollView = NSScrollView()
     private let textView = EditorTextView(usingTextLayoutManager: false)
     private let findBar = FindReplaceBar()
+    private let terminalView = TerminalView()
     private var lineNumberView: LineNumberRulerView!
 
     // Bottom status bar controls
@@ -63,8 +65,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate {
     private let cursorLabel = NSTextField(labelWithString: "Ln 1, Col 1")
     private let langPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let encodingLabel = NSTextField(labelWithString: "|  UTF-8")
+    private let terminalBtn = NSButton(title: "Terminal", target: nil, action: nil)
 
     private var currentFileURL: URL?
+    private var currentFolderURL: URL?
     private var currentLanguage: CodeLanguage = .plainText
     private var isDirty = false
     private var fontSize: CGFloat = 13
@@ -164,12 +168,22 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate {
             findBarHeightConstraint
         ])
 
+        // Right split: Editor Area (top) + Integrated Terminal (bottom)
+        terminalView.onClose = { [weak self] in self?.toggleTerminal() }
+        terminalView.isHidden = true
+
+        rightSplitView.isVertical = false
+        rightSplitView.dividerStyle = .thin
+        rightSplitView.addArrangedSubview(rightPane)
+        rightSplitView.addArrangedSubview(terminalView)
+
         // Sidebar + SplitView
         fileTree.onSelectFile = { [weak self] url in self?.openFile(url) }
+        fileTree.onOpenFolderRequested = { [weak self] in self?.openFolderDialog() }
         splitView.isVertical = true
         splitView.dividerStyle = .thin
-        splitView.addArrangedSubview(fileTree.scrollView)
-        splitView.addArrangedSubview(rightPane)
+        splitView.addArrangedSubview(fileTree.containerView)
+        splitView.addArrangedSubview(rightSplitView)
         splitView.translatesAutoresizingMaskIntoConstraints = false
         splitView.setPosition(220, ofDividerAt: 0)
 
@@ -187,6 +201,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate {
         }
         pathLabel.lineBreakMode = .byTruncatingHead
 
+        terminalBtn.isBordered = false
+        terminalBtn.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        terminalBtn.contentTintColor = NSColor(white: 0.78, alpha: 1.0)
+        terminalBtn.target = self
+        terminalBtn.action = #selector(terminalButtonClicked)
+        terminalBtn.translatesAutoresizingMaskIntoConstraints = false
+        statusBar.addSubview(terminalBtn)
+
         langPopup.isBordered = false
         langPopup.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         langPopup.contentTintColor = NSColor(white: 0.78, alpha: 1.0)
@@ -202,7 +224,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate {
         NSLayoutConstraint.activate([
             pathLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
             pathLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: cursorLabel.leadingAnchor, constant: -16),
+            pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: terminalBtn.leadingAnchor, constant: -16),
 
             encodingLabel.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -12),
             encodingLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
@@ -211,7 +233,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate {
             langPopup.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
             cursorLabel.trailingAnchor.constraint(equalTo: langPopup.leadingAnchor, constant: -16),
-            cursorLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+            cursorLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+
+            terminalBtn.trailingAnchor.constraint(equalTo: cursorLabel.leadingAnchor, constant: -16),
+            terminalBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
         ])
 
         root.addSubview(splitView)
@@ -230,7 +255,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate {
         ])
 
         // Collapse sidebar initially until a folder is opened
-        fileTree.scrollView.isHidden = true
+        fileTree.containerView.isHidden = true
     }
 
     // MARK: - File & Folder Operations
@@ -285,15 +310,47 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate {
     }
 
     func openFolder(_ url: URL) {
-        fileTree.scrollView.isHidden = false
+        currentFolderURL = url
+        fileTree.containerView.isHidden = false
         fileTree.loadFolder(url)
         splitView.setPosition(220, ofDividerAt: 0)
+        if !terminalView.isHidden {
+            terminalView.setWorkingDirectory(url)
+        }
+    }
+
+    @objc private func openFolderDialog() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            openFolder(url)
+        }
     }
 
     func toggleSidebar() {
-        fileTree.scrollView.isHidden.toggle()
-        if !fileTree.scrollView.isHidden {
+        fileTree.containerView.isHidden.toggle()
+        if !fileTree.containerView.isHidden {
             splitView.setPosition(220, ofDividerAt: 0)
+        }
+    }
+
+    @objc private func terminalButtonClicked() {
+        toggleTerminal()
+    }
+
+    func toggleTerminal() {
+        terminalView.isHidden.toggle()
+        if !terminalView.isHidden {
+            let totalH = rightSplitView.bounds.height
+            let targetPos = max(160, totalH - 220)
+            rightSplitView.setPosition(targetPos, ofDividerAt: 0)
+            let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
+            terminalView.ensureStarted(in: dir)
+            terminalView.focusTerminal()
+        } else {
+            window?.makeFirstResponder(textView)
         }
     }
 
