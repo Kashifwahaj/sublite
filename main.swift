@@ -229,6 +229,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "b")
         viewMenu.addItem(withTitle: "Toggle Terminal", action: #selector(toggleTerminal), keyEquivalent: "j")
+        let voiceDictateItem = NSMenuItem(title: "Voice Dictate in Terminal", action: #selector(voiceDictate), keyEquivalent: "V")
+        voiceDictateItem.keyEquivalentModifierMask = [.command, .shift]
+        viewMenu.addItem(voiceDictateItem)
         let wrapItem = NSMenuItem(title: "Toggle Word Wrap", action: #selector(toggleWordWrap), keyEquivalent: "z")
         wrapItem.keyEquivalentModifierMask = [.option]
         viewMenu.addItem(wrapItem)
@@ -277,6 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func findPrevious() { activeEditorController?.stepMatch(delta: -1) }
     @objc private func toggleSidebar() { activeEditorController?.toggleSidebar() }
     @objc private func toggleTerminal() { activeEditorController?.toggleTerminal() }
+    @objc private func voiceDictate() { activeEditorController?.triggerVoiceDictate() }
     @objc private func toggleWordWrap() { activeEditorController?.toggleWordWrap() }
     @objc private func zoomIn() { activeEditorController?.zoomIn() }
     @objc private func zoomOut() { activeEditorController?.zoomOut() }

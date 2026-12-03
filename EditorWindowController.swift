@@ -96,7 +96,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let editorBtn = HandCursorButton(title: "Editor", target: nil, action: nil)
     private let editorCloseBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Editor")?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)) ?? NSImage(),
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)) ?? NSImage(),
         target: nil,
         action: nil
     )
@@ -233,10 +233,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         rightPane.addSubview(openInBrowserBtn)
 
         editorCloseBtn.isBordered = false
+        editorCloseBtn.imagePosition = .imageOnly
+        editorCloseBtn.imageScaling = .scaleProportionallyDown
         editorCloseBtn.wantsLayer = true
-        editorCloseBtn.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.92).cgColor
-        editorCloseBtn.layer?.cornerRadius = 4
-        editorCloseBtn.contentTintColor = NSColor(white: 0.78, alpha: 1.0)
+        editorCloseBtn.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.9).cgColor
+        editorCloseBtn.layer?.cornerRadius = 6
+        editorCloseBtn.layer?.borderWidth = 0.5
+        editorCloseBtn.layer?.borderColor = NSColor.white.withAlphaComponent(0.1).cgColor
+        editorCloseBtn.contentTintColor = NSColor(white: 0.82, alpha: 1.0)
         editorCloseBtn.toolTip = "Close Editor"
         editorCloseBtn.target = self
         editorCloseBtn.action = #selector(editorButtonClicked)
@@ -244,8 +248,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         rightPane.addSubview(editorCloseBtn)
 
         editorDragHandle.wantsLayer = true
-        editorDragHandle.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.85).cgColor
-        editorDragHandle.layer?.cornerRadius = 4
+        editorDragHandle.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.9).cgColor
+        editorDragHandle.layer?.cornerRadius = 6
+        editorDragHandle.layer?.borderWidth = 0.5
+        editorDragHandle.layer?.borderColor = NSColor.white.withAlphaComponent(0.1).cgColor
         editorDragHandle.translatesAutoresizingMaskIntoConstraints = false
         editorDragHandle.onDragMoved = { [weak self] event in
             guard let self = self else { return }
@@ -258,15 +264,15 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         findBarHeightConstraint = findBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            editorCloseBtn.topAnchor.constraint(equalTo: rightPane.topAnchor, constant: 6),
+            editorCloseBtn.topAnchor.constraint(equalTo: rightPane.topAnchor, constant: 8),
             editorCloseBtn.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -14),
-            editorCloseBtn.widthAnchor.constraint(equalToConstant: 22),
-            editorCloseBtn.heightAnchor.constraint(equalToConstant: 22),
+            editorCloseBtn.widthAnchor.constraint(equalToConstant: 24),
+            editorCloseBtn.heightAnchor.constraint(equalToConstant: 24),
 
             editorDragHandle.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
             editorDragHandle.trailingAnchor.constraint(equalTo: editorCloseBtn.leadingAnchor, constant: -6),
-            editorDragHandle.widthAnchor.constraint(equalToConstant: 22),
-            editorDragHandle.heightAnchor.constraint(equalToConstant: 22),
+            editorDragHandle.widthAnchor.constraint(equalToConstant: 24),
+            editorDragHandle.heightAnchor.constraint(equalToConstant: 24),
 
             lineNumberView.topAnchor.constraint(equalTo: rightPane.topAnchor),
             lineNumberView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
@@ -797,6 +803,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             refreshRightSplitLayout()
             window?.makeFirstResponder(textView)
         }
+    }
+
+    func triggerVoiceDictate() {
+        if terminalView.isHidden {
+            toggleTerminal()
+        } else {
+            let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
+            terminalView.ensureStarted(in: dir)
+            terminalView.focusTerminal()
+        }
+        terminalView.sendInput("/voice dictate\r")
     }
 
     func toggleTerminalDock() {

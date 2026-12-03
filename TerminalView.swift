@@ -42,7 +42,8 @@ final class TerminalHeaderView: NSView {
     }
 }
 
-private final class TerminalCanvasView: NSView {
+private final class TerminalCanvasView: NSView, NSTextInputClient {
+    private var markedTextStorage = NSMutableAttributedString()
     private var cols: Int = 80
     private var rows: Int = 24
     private var screen: [[TerminalCell]] = []
@@ -291,12 +292,86 @@ private final class TerminalCanvasView: NSView {
         case 119: sendString("\u{1B}[F"); return
         case 116: sendString("\u{1B}[5~"); return
         case 121: sendString("\u{1B}[6~"); return
+        case 96:
+            if flags.isEmpty {
+                NSApp.sendAction(Selector(("startDictation:")), to: nil, from: self)
+                return
+            }
         default: break
         }
 
         if let chars = event.characters, !chars.isEmpty {
             sendString(chars)
         }
+    }
+
+    // MARK: - NSTextInputClient (macOS Dictation & IME Support)
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        let str: String
+        if let s = string as? String {
+            str = s
+        } else if let attr = string as? NSAttributedString {
+            str = attr.string
+        } else {
+            return
+        }
+        markedTextStorage = NSMutableAttributedString()
+        needsDisplay = true
+        if !str.isEmpty {
+            scrollOffset = 0
+            sendString(str)
+        }
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        if let s = string as? String {
+            markedTextStorage = NSMutableAttributedString(string: s)
+        } else if let attr = string as? NSAttributedString {
+            markedTextStorage = NSMutableAttributedString(attributedString: attr)
+        } else {
+            markedTextStorage = NSMutableAttributedString()
+        }
+        needsDisplay = true
+    }
+
+    func unmarkText() {
+        markedTextStorage = NSMutableAttributedString()
+        needsDisplay = true
+    }
+
+    func selectedRange() -> NSRange {
+        return NSRange(location: 0, length: 0)
+    }
+
+    func markedRange() -> NSRange {
+        if markedTextStorage.length > 0 {
+            return NSRange(location: 0, length: markedTextStorage.length)
+        }
+        return NSRange(location: NSNotFound, length: 0)
+    }
+
+    func hasMarkedText() -> Bool {
+        return markedTextStorage.length > 0
+    }
+
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        return nil
+    }
+
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+        return [.underlineStyle, .foregroundColor, .backgroundColor]
+    }
+
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        let cx = padX + CGFloat(cursorCol) * cellWidth
+        let cy = padY + CGFloat(cursorRow) * cellHeight
+        let localRect = NSRect(x: cx, y: cy, width: cellWidth, height: cellHeight)
+        let winRect = convert(localRect, to: nil)
+        return window?.convertToScreen(winRect) ?? winRect
+    }
+
+    func characterIndex(for point: NSPoint) -> Int {
+        return 0
     }
 
     private func copySelection() {
@@ -744,6 +819,19 @@ private final class TerminalCanvasView: NSView {
             }
         }
 
+        // Draw live marked text (e.g., macOS Dictation / IME composition) at cursor
+        if markedTextStorage.length > 0 {
+            let cx = padX + CGFloat(cursorCol) * cellWidth
+            let cy = padY + CGFloat(cursorRow) * cellHeight
+            let markedAttrs: [NSAttributedString.Key: Any] = [
+                .font: termFont,
+                .foregroundColor: NSColor.white,
+                .backgroundColor: Theme.selection,
+                .underlineStyle: NSUnderlineStyle.single.rawValue
+            ]
+            (markedTextStorage.string as NSString).draw(at: NSPoint(x: cx, y: cy), withAttributes: markedAttrs)
+        }
+
         // VS Code-style cursor
         if cursorVisible && scrollOffset == 0 && cursorRow >= 0 && cursorRow < rows && cursorCol >= 0 && cursorCol < cols {
             let cx = padX + CGFloat(cursorCol) * cellWidth
@@ -934,7 +1022,8 @@ final class DragGripView: NSImageView {
         let img = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: tooltip)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
         self.image = img
-        self.contentTintColor = Theme.gutterText
+        self.imageScaling = .scaleProportionallyDown
+        self.contentTintColor = NSColor(white: 0.82, alpha: 1.0)
         self.toolTip = tooltip
     }
 
@@ -1060,6 +1149,7 @@ final class TerminalView: NSView {
         tabsStack.alignment = .centerY
         tabsStack.translatesAutoresizingMaskIntoConstraints = false
 
+        let micBtn = makeSymbolButton("mic", action: #selector(micClicked), tooltip: "Voice Dictate (/voice dictate) — ⌘⇧V")
         let addBtn = makeSymbolButton("plus", action: #selector(addTerminalClicked), tooltip: "New Terminal Tab")
         let splitBtn = makeHeaderButton("Split", action: #selector(splitPaneClicked), tooltip: "New Parallel Terminal Pane")
         let killBtn = makeSymbolButton("trash", action: #selector(killActiveClicked), tooltip: "Kill Terminal")
@@ -1075,6 +1165,7 @@ final class TerminalView: NSView {
 
         header.addSubview(grip)
         header.addSubview(tabsStack)
+        header.addSubview(micBtn)
         header.addSubview(addBtn)
         header.addSubview(splitBtn)
         header.addSubview(killBtn)
@@ -1099,7 +1190,7 @@ final class TerminalView: NSView {
 
             tabsStack.leadingAnchor.constraint(equalTo: grip.trailingAnchor, constant: 6),
             tabsStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            tabsStack.trailingAnchor.constraint(lessThanOrEqualTo: addBtn.leadingAnchor, constant: -8),
+            tabsStack.trailingAnchor.constraint(lessThanOrEqualTo: micBtn.leadingAnchor, constant: -8),
 
             closeBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
             closeBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
@@ -1118,6 +1209,9 @@ final class TerminalView: NSView {
 
             addBtn.trailingAnchor.constraint(equalTo: splitBtn.leadingAnchor, constant: -6),
             addBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            micBtn.trailingAnchor.constraint(equalTo: addBtn.leadingAnchor, constant: -6),
+            micBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             contentHost.topAnchor.constraint(equalTo: header.bottomAnchor),
             contentHost.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -1237,6 +1331,11 @@ final class TerminalView: NSView {
 
     @objc private func tabClicked(_ sender: NSButton) {
         selectSession(at: sender.tag)
+    }
+
+    @objc private func micClicked() {
+        sendInput("/voice dictate\r")
+        focusTerminal()
     }
 
     @objc private func addTerminalClicked() {

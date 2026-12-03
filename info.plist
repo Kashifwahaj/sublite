@@ -22,6 +22,10 @@
     <string>12.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>SubLite requires microphone access for voice dictation and CLI tools running in the integrated terminal.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>SubLite uses speech recognition for voice dictation in the editor and integrated terminal.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
