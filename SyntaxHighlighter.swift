@@ -89,9 +89,19 @@ final class SyntaxHighlighter {
         makeRule("</?([A-Za-z][A-Za-z0-9-]*)", Theme.keyword, group: 1),
         makeRule("\\s([A-Za-z-:]+)(?=\\s*=)", Theme.attribute, group: 1),
         makeRule("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
+        makeRule("&[A-Za-z0-9#]+;", Theme.number),
         makeRule("<!DOCTYPE[^>]*>", Theme.typeOrTag, options: .caseInsensitive),
         makeRule("<!--[\\s\\S]*?-->", Theme.comment)
     ]
+
+    private static let scriptBlockRegex = try! NSRegularExpression(
+        pattern: "<script\\b[^>]*>([\\s\\S]*?)</script>",
+        options: .caseInsensitive
+    )
+    private static let styleBlockRegex = try! NSRegularExpression(
+        pattern: "<style\\b[^>]*>([\\s\\S]*?)</style>",
+        options: .caseInsensitive
+    )
 
     private static let cssRules: [Rule] = [
         makeRule("@[A-Za-z-]+", Theme.keyword),
@@ -159,12 +169,24 @@ final class SyntaxHighlighter {
         case .plainText: rules = []
         }
 
-        for rule in rules {
-            rule.regex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
-                guard let match = match, match.numberOfRanges > rule.group else { return }
-                let matchRange = match.range(at: rule.group)
-                if matchRange.location != NSNotFound {
-                    textStorage.addAttribute(.foregroundColor, value: rule.color, range: matchRange)
+        applyRules(rules, to: textStorage, string: string, range: range)
+
+        // Highlight embedded <script> (JS) and <style> (CSS) blocks inside HTML
+        if language == .html {
+            scriptBlockRegex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
+                guard let match = match, match.numberOfRanges > 1 else { return }
+                let innerRange = match.range(at: 1)
+                if innerRange.location != NSNotFound && innerRange.length > 0 {
+                    textStorage.addAttribute(.foregroundColor, value: Theme.text, range: innerRange)
+                    applyRules(jsRules, to: textStorage, string: string, range: innerRange)
+                }
+            }
+            styleBlockRegex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
+                guard let match = match, match.numberOfRanges > 1 else { return }
+                let innerRange = match.range(at: 1)
+                if innerRange.location != NSNotFound && innerRange.length > 0 {
+                    textStorage.addAttribute(.foregroundColor, value: Theme.text, range: innerRange)
+                    applyRules(cssRules, to: textStorage, string: string, range: innerRange)
                 }
             }
         }
@@ -185,5 +207,17 @@ final class SyntaxHighlighter {
         }
 
         textStorage.endEditing()
+    }
+
+    private static func applyRules(_ rules: [Rule], to textStorage: NSTextStorage, string: String, range: NSRange) {
+        for rule in rules {
+            rule.regex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
+                guard let match = match, match.numberOfRanges > rule.group else { return }
+                let matchRange = match.range(at: rule.group)
+                if matchRange.location != NSNotFound {
+                    textStorage.addAttribute(.foregroundColor, value: rule.color, range: matchRange)
+                }
+            }
+        }
     }
 }

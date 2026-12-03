@@ -20,11 +20,41 @@ final class DropContainerView: NSView {
     }
 }
 
+final class EditorTextView: NSTextView {
+    var onDropURLs: (([URL]) -> Void)?
+
+    private func fileURLs(from sender: NSDraggingInfo) -> [URL]? {
+        guard let urls = sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], !urls.isEmpty else { return nil }
+        return urls
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if fileURLs(from: sender) != nil { return .copy }
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if fileURLs(from: sender) != nil { return .copy }
+        return super.draggingUpdated(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let urls = fileURLs(from: sender) {
+            onDropURLs?(urls)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+}
+
 final class EditorWindowController: NSWindowController, NSTextViewDelegate {
     private let splitView = NSSplitView()
     private let fileTree = FileTreeController()
     private let editorScrollView = NSScrollView()
-    private let textView = NSTextView(usingTextLayoutManager: false)
+    private let textView = EditorTextView(usingTextLayoutManager: false)
     private let findBar = FindReplaceBar()
     private var lineNumberView: LineNumberRulerView!
 
@@ -37,7 +67,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate {
     private var currentFileURL: URL?
     private var currentLanguage: CodeLanguage = .plainText
     private var isDirty = false
-    private let editorFont = NSFont(name: "SF Mono", size: 13) ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    private var fontSize: CGFloat = 13
+    private var editorFont: NSFont {
+        NSFont(name: "SF Mono", size: fontSize) ?? NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+    }
 
     private var highlightWorkItem: DispatchWorkItem?
     private var searchMatches: [NSRange] = []
@@ -91,6 +124,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate {
         textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = false
         textView.delegate = self
+        textView.onDropURLs = { [weak self] urls in self?.handleIncomingURLs(urls) }
 
         editorScrollView.documentView = textView
         editorScrollView.hasVerticalScroller = true
@@ -261,6 +295,28 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate {
         if !fileTree.scrollView.isHidden {
             splitView.setPosition(220, ofDividerAt: 0)
         }
+    }
+
+    func zoomIn() {
+        setFontSize(fontSize + 1)
+    }
+
+    func zoomOut() {
+        setFontSize(fontSize - 1)
+    }
+
+    func resetZoom() {
+        setFontSize(13)
+    }
+
+    private func setFontSize(_ newSize: CGFloat) {
+        let clamped = min(36, max(9, newSize))
+        guard clamped != fontSize else { return }
+        fontSize = clamped
+        let font = editorFont
+        textView.font = font
+        applyHighlighting()
+        lineNumberView.refresh()
     }
 
     func saveFile() {

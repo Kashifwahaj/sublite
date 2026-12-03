@@ -90,6 +90,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "b")
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn), keyEquivalent: "+")
+        let zoomInEq = NSMenuItem(title: "Zoom In", action: #selector(zoomIn), keyEquivalent: "=")
+        zoomInEq.isHidden = true
+        viewMenu.addItem(zoomInEq)
+        viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut), keyEquivalent: "-")
+        viewMenu.addItem(withTitle: "Actual Size", action: #selector(resetZoom), keyEquivalent: "0")
         viewItem.submenu = viewMenu
         mainMenu.addItem(viewItem)
 
@@ -104,6 +111,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func findNext() { editorController?.stepMatch(delta: 1) }
     @objc private func findPrevious() { editorController?.stepMatch(delta: -1) }
     @objc private func toggleSidebar() { editorController?.toggleSidebar() }
+    @objc private func zoomIn() { editorController?.zoomIn() }
+    @objc private func zoomOut() { editorController?.zoomOut() }
+    @objc private func resetZoom() { editorController?.resetZoom() }
 
     @objc private func openFileDialog() {
         let panel = NSOpenPanel()
