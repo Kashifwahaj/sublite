@@ -53,22 +53,32 @@ final class EditorTextView: NSTextView {
 final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate {
     private let splitView = NSSplitView()
     private let rightSplitView = NSSplitView()
+    private let editorPreviewSplitView = NSSplitView()
     private let fileTree = FileTreeController()
     private let editorScrollView = NSScrollView()
     private let textView = EditorTextView(usingTextLayoutManager: false)
     private let findBar = FindReplaceBar()
+    private let markdownPreviewView = MarkdownPreviewView()
     private let terminalView = TerminalView()
     private var lineNumberView: LineNumberRulerView!
+
+    private enum TerminalDockPosition: String {
+        case bottom = "Bottom"
+        case right = "Right"
+        case left = "Left"
+    }
 
     // Bottom status bar controls
     private let pathLabel = NSTextField(labelWithString: "Untitled")
     private let cursorLabel = NSTextField(labelWithString: "Ln 1, Col 1")
     private let langPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let encodingLabel = NSTextField(labelWithString: "|  UTF-8")
+    private let previewBtn = NSButton(title: "Preview", target: nil, action: nil)
     private let terminalBtn = NSButton(title: "Terminal", target: nil, action: nil)
     private let terminalDockBtn = NSButton(title: "Term: Bottom", target: nil, action: nil)
     private let sidebarSideBtn = NSButton(title: "Sidebar: Left", target: nil, action: nil)
     private var isSidebarOnRight = false
+    private var terminalDockPosition: TerminalDockPosition = .bottom
 
     private var currentFileURL: URL?
     private var currentFolderURL: URL?
@@ -172,7 +182,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             findBarHeightConstraint
         ])
 
-        // Right split: Editor Area + Integrated Terminal (Bottom or Right)
+        // Editor + Markdown Preview split
+        markdownPreviewView.isHidden = true
+        editorPreviewSplitView.isVertical = true
+        editorPreviewSplitView.dividerStyle = .thin
+        editorPreviewSplitView.delegate = self
+        editorPreviewSplitView.addArrangedSubview(rightPane)
+        editorPreviewSplitView.addArrangedSubview(markdownPreviewView)
+        editorPreviewSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 0)
+        editorPreviewSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 1)
+
+        // Right split: Editor/Preview Area + Integrated Terminal (Bottom, Right, or Left)
         terminalView.onClose = { [weak self] in self?.toggleTerminal() }
         terminalView.onToggleDock = { [weak self] in self?.toggleTerminalDock() }
         terminalView.isHidden = true
@@ -180,7 +200,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         rightSplitView.isVertical = false
         rightSplitView.dividerStyle = .thin
         rightSplitView.delegate = self
-        rightSplitView.addArrangedSubview(rightPane)
+        rightSplitView.addArrangedSubview(editorPreviewSplitView)
         rightSplitView.addArrangedSubview(terminalView)
         rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 0)
         rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 1)
@@ -212,7 +232,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
         pathLabel.lineBreakMode = .byTruncatingHead
 
-        for btn in [sidebarSideBtn, terminalBtn, terminalDockBtn] {
+        for btn in [previewBtn, sidebarSideBtn, terminalBtn, terminalDockBtn] {
             btn.isBordered = false
             btn.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
             btn.contentTintColor = NSColor(white: 0.78, alpha: 1.0)
@@ -220,6 +240,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             btn.translatesAutoresizingMaskIntoConstraints = false
             statusBar.addSubview(btn)
         }
+        previewBtn.action = #selector(previewButtonClicked)
         sidebarSideBtn.action = #selector(sidebarSideButtonClicked)
         terminalBtn.action = #selector(terminalButtonClicked)
         terminalDockBtn.action = #selector(terminalDockButtonClicked)
@@ -239,7 +260,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         NSLayoutConstraint.activate([
             pathLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
             pathLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: sidebarSideBtn.leadingAnchor, constant: -12),
+            pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: previewBtn.leadingAnchor, constant: -12),
 
             encodingLabel.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -12),
             encodingLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
@@ -257,7 +278,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             terminalBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
             sidebarSideBtn.trailingAnchor.constraint(equalTo: terminalBtn.leadingAnchor, constant: -12),
-            sidebarSideBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+            sidebarSideBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+
+            previewBtn.trailingAnchor.constraint(equalTo: sidebarSideBtn.leadingAnchor, constant: -12),
+            previewBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
         ])
 
         root.addSubview(splitView)
@@ -390,6 +414,33 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
     }
 
+    @objc private func previewButtonClicked() {
+        toggleMarkdownPreview()
+    }
+
+    func toggleMarkdownPreview() {
+        markdownPreviewView.isHidden.toggle()
+        previewBtn.contentTintColor = markdownPreviewView.isHidden
+            ? NSColor(white: 0.78, alpha: 1.0)
+            : NSColor(hex: 0x61AFEF)
+        if !markdownPreviewView.isHidden {
+            updateMarkdownPreview()
+            editorPreviewSplitView.adjustSubviews()
+            let total = editorPreviewSplitView.bounds.width
+            if total > 0 {
+                editorPreviewSplitView.setPosition(floor(total * 0.5), ofDividerAt: 0)
+            }
+        }
+    }
+
+    private func updateMarkdownPreview() {
+        guard !markdownPreviewView.isHidden else { return }
+        markdownPreviewView.update(
+            markdown: textView.string,
+            baseURL: currentFileURL?.deletingLastPathComponent()
+        )
+    }
+
     @objc private func terminalButtonClicked() {
         toggleTerminal()
     }
@@ -411,9 +462,26 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     func toggleTerminalDock() {
-        rightSplitView.isVertical.toggle()
-        terminalView.updateDockTitle(isDockedRight: rightSplitView.isVertical)
-        terminalDockBtn.title = rightSplitView.isVertical ? "Term: Right" : "Term: Bottom"
+        switch terminalDockPosition {
+        case .bottom: terminalDockPosition = .right
+        case .right: terminalDockPosition = .left
+        case .left: terminalDockPosition = .bottom
+        }
+
+        let isVertical = terminalDockPosition != .bottom
+        rightSplitView.isVertical = isVertical
+
+        let firstView: NSView = (terminalDockPosition == .left) ? terminalView : editorPreviewSplitView
+        let secondView: NSView = (terminalDockPosition == .left) ? editorPreviewSplitView : terminalView
+        if rightSplitView.arrangedSubviews.first !== firstView {
+            rightSplitView.removeArrangedSubview(firstView)
+            rightSplitView.removeArrangedSubview(secondView)
+            rightSplitView.addArrangedSubview(firstView)
+            rightSplitView.addArrangedSubview(secondView)
+        }
+
+        terminalView.updateDockTitle(isDockedRight: isVertical)
+        terminalDockBtn.title = "Term: \(terminalDockPosition.rawValue)"
         if !terminalView.isHidden {
             positionTerminalHalf()
             terminalView.focusTerminal()

@@ -27,6 +27,7 @@ enum CodeLanguage: String, CaseIterable {
     case typescript = "TypeScript"
     case json = "JSON"
     case java = "Java"
+    case markdown = "Markdown"
 
     static func detect(from url: URL?) -> CodeLanguage {
         guard let ext = url?.pathExtension.lowercased() else { return .plainText }
@@ -37,6 +38,7 @@ enum CodeLanguage: String, CaseIterable {
         case "ts", "tsx": return .typescript
         case "json": return .json
         case "java": return .java
+        case "md", "markdown", "mdown": return .markdown
         default: return .plainText
         }
     }
@@ -131,6 +133,18 @@ final class SyntaxHighlighter {
         makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
     ]
 
+    private static let markdownRules: [Rule] = [
+        makeRule("^#{1,6}\\s+.*$", Theme.function, options: [.anchorsMatchLines]),
+        makeRule("^>\\s+.*$", Theme.comment, options: [.anchorsMatchLines]),
+        makeRule("^\\s*(?:---|\\*\\*\\*|___)\\s*$", Theme.comment, options: [.anchorsMatchLines]),
+        makeRule("^\\s*(?:[-*+]|\\d+\\.)\\s+", Theme.keyword, options: [.anchorsMatchLines]),
+        makeRule("\\*\\*[^*\\n]+\\*\\*|__[^_\\n]+__", Theme.typeOrTag),
+        makeRule("(?<!\\*)\\*(?!\\*)[^*\\n]+\\*(?!\\*)|(?<!_)_(?!_)[^_\\n]+_(?!_)", Theme.attribute),
+        makeRule("!?\\[[^\\]]*\\]\\([^)]+\\)", Theme.function),
+        makeRule("`[^`\\n]+`", Theme.string),
+        makeRule("```[\\s\\S]*?```", Theme.string)
+    ]
+
     private static var cachedFont: NSFont?
     private static var cachedBaseAttrs: [NSAttributedString.Key: Any] = [:]
 
@@ -167,6 +181,7 @@ final class SyntaxHighlighter {
         case .css: rules = cssRules
         case .json: rules = jsonRules
         case .java: rules = javaRules
+        case .markdown: rules = markdownRules
         case .plainText: rules = []
         }
 

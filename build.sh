@@ -16,10 +16,12 @@ swiftc -O -swift-version 5 \
     LineNumberRulerView.swift \
     FileTreeController.swift \
     FindReplaceBar.swift \
+    MarkdownPreviewView.swift \
     TerminalView.swift \
     EditorWindowController.swift \
     main.swift \
     -framework AppKit \
+    -framework WebKit \
     -o "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
 # Ad-hoc sign so macOS LaunchServices registers Dock drag-and-drop cleanly
