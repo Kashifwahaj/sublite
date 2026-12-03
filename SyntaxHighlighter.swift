@@ -74,7 +74,7 @@ final class HandCursorButton: NSButton {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.cursorUpdate, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            options: [.cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -92,6 +92,10 @@ final class HandCursorButton: NSButton {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        NSCursor.pointingHand.set()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
         NSCursor.pointingHand.set()
     }
 }

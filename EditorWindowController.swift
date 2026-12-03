@@ -48,6 +48,23 @@ final class EditorTextView: NSTextView {
         }
         return super.performDragOperation(sender)
     }
+
+    private func isEventOverSelf(_ event: NSEvent) -> Bool {
+        guard let hit = window?.contentView?.hitTest(event.locationInWindow) else { return true }
+        return hit === self || hit.isDescendant(of: self)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if isEventOverSelf(event) {
+            super.cursorUpdate(with: event)
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if isEventOverSelf(event) {
+            super.mouseMoved(with: event)
+        }
+    }
 }
 
 final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate {
@@ -481,6 +498,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         fileTree.containerView.isHidden.toggle()
         if !fileTree.containerView.isHidden {
             positionSidebar()
+        } else {
+            splitView.adjustSubviews()
+            splitView.needsLayout = true
+            splitView.layoutSubtreeIfNeeded()
+            splitView.needsDisplay = true
         }
     }
 
