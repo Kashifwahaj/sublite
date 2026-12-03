@@ -94,12 +94,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let previewBtn = HandCursorButton(title: "Preview", target: nil, action: nil)
     private let terminalBtn = HandCursorButton(title: "Terminal", target: nil, action: nil)
     private let editorBtn = HandCursorButton(title: "Editor", target: nil, action: nil)
-    private let editorCloseBtn = HandCursorButton(title: "×", target: nil, action: nil)
+    private let editorCloseBtn = HandCursorButton(
+        image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Editor")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)) ?? NSImage(),
+        target: nil,
+        action: nil
+    )
     private let terminalDockBtn = HandCursorButton(title: "Term: Bottom", target: nil, action: nil)
     private let sidebarSideBtn = HandCursorButton(title: "Sidebar: Left", target: nil, action: nil)
     private let wrapBtn = HandCursorButton(title: "Wrap: Off", target: nil, action: nil)
     private let openInBrowserBtn = HandCursorButton(title: "  Open in Browser  ", target: nil, action: nil)
-    private let editorDragHandle = TerminalHeaderView()
+    private let editorDragHandle = DragGripView(tooltip: "Drag Editor to Reposition")
     private let dropPreviewView = NSView()
     private var extraTerminals: [TerminalView] = []
     private weak var draggedPane: NSView?
@@ -210,7 +215,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         editorCloseBtn.wantsLayer = true
         editorCloseBtn.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.92).cgColor
         editorCloseBtn.layer?.cornerRadius = 4
-        editorCloseBtn.font = NSFont.systemFont(ofSize: 14, weight: .medium)
         editorCloseBtn.contentTintColor = NSColor(white: 0.78, alpha: 1.0)
         editorCloseBtn.toolTip = "Close Editor"
         editorCloseBtn.target = self
@@ -218,16 +222,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         editorCloseBtn.translatesAutoresizingMaskIntoConstraints = false
         rightPane.addSubview(editorCloseBtn)
 
-        let gripLabel = NSTextField(labelWithString: "⠿")
-        gripLabel.font = NSFont.systemFont(ofSize: 12)
-        gripLabel.textColor = Theme.gutterText
-        gripLabel.translatesAutoresizingMaskIntoConstraints = false
         editorDragHandle.wantsLayer = true
         editorDragHandle.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.85).cgColor
         editorDragHandle.layer?.cornerRadius = 4
-        editorDragHandle.toolTip = "Drag Editor to Reposition"
         editorDragHandle.translatesAutoresizingMaskIntoConstraints = false
-        editorDragHandle.addSubview(gripLabel)
         editorDragHandle.onDragMoved = { [weak self] event in
             guard let self = self else { return }
             self.updateDropPreview(for: event, pane: self.editorPreviewSplitView)
@@ -248,8 +246,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             editorDragHandle.trailingAnchor.constraint(equalTo: editorCloseBtn.leadingAnchor, constant: -6),
             editorDragHandle.widthAnchor.constraint(equalToConstant: 22),
             editorDragHandle.heightAnchor.constraint(equalToConstant: 22),
-            gripLabel.centerXAnchor.constraint(equalTo: editorDragHandle.centerXAnchor),
-            gripLabel.centerYAnchor.constraint(equalTo: editorDragHandle.centerYAnchor),
 
             lineNumberView.topAnchor.constraint(equalTo: rightPane.topAnchor),
             lineNumberView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),

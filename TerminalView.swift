@@ -14,37 +14,6 @@ final class TerminalHeaderView: NSView {
     var onDragEnded: ((NSEvent) -> Void)?
     private var isDraggingPanel = false
     private var downPoint: NSPoint = .zero
-    private var trackingArea: NSTrackingArea?
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let existing = trackingArea { removeTrackingArea(existing) }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        addCursorRect(bounds, cursor: .openHand)
-    }
-
-    override func cursorUpdate(with event: NSEvent) {
-        NSCursor.openHand.set()
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        NSCursor.openHand.set()
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        NSCursor.openHand.set()
-    }
 
     override func mouseDown(with event: NSEvent) {
         downPoint = event.locationInWindow
@@ -953,8 +922,70 @@ private final class TerminalSession {
     }
 }
 
+final class DragGripView: NSImageView {
+    var onDragMoved: ((NSEvent) -> Void)?
+    var onDragEnded: ((NSEvent) -> Void)?
+    private var isDraggingPanel = false
+    private var downPoint: NSPoint = .zero
+    private var trackingArea: NSTrackingArea?
+
+    init(tooltip: String) {
+        super.init(frame: .zero)
+        let img = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: tooltip)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+        self.image = img
+        self.contentTintColor = Theme.gutterText
+        self.toolTip = tooltip
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.openHand.set() }
+    override func mouseEntered(with event: NSEvent) { NSCursor.openHand.set() }
+    override func mouseMoved(with event: NSEvent) { NSCursor.openHand.set() }
+
+    override func mouseDown(with event: NSEvent) {
+        downPoint = event.locationInWindow
+        isDraggingPanel = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let pt = event.locationInWindow
+        if !isDraggingPanel && hypot(pt.x - downPoint.x, pt.y - downPoint.y) > 5 {
+            isDraggingPanel = true
+        }
+        if isDraggingPanel { onDragMoved?(event) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isDraggingPanel {
+            isDraggingPanel = false
+            onDragEnded?(event)
+        }
+    }
+}
+
 final class TerminalView: NSView {
     private let header = TerminalHeaderView()
+    private let grip = DragGripView(tooltip: "Drag Terminal to Reposition")
     private let tabsStack = NSStackView()
     private let contentHost = NSView()
     private let dockBtn = HandCursorButton(title: "Bottom", target: nil, action: nil)
@@ -1020,28 +1051,27 @@ final class TerminalView: NSView {
     private func setupUI() {
         header.translatesAutoresizingMaskIntoConstraints = false
 
-        let grip = NSTextField(labelWithString: "⠿")
-        grip.font = NSFont.systemFont(ofSize: 12)
-        grip.textColor = Theme.gutterText
         grip.translatesAutoresizingMaskIntoConstraints = false
+        grip.onDragMoved = { [weak self] event in self?.header.onDragMoved?(event) }
+        grip.onDragEnded = { [weak self] event in self?.header.onDragEnded?(event) }
 
         tabsStack.orientation = .horizontal
         tabsStack.spacing = 4
         tabsStack.alignment = .centerY
         tabsStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let addBtn = makeHeaderButton("+", action: #selector(addTerminalClicked), tooltip: "New Terminal Tab")
+        let addBtn = makeSymbolButton("plus", action: #selector(addTerminalClicked), tooltip: "New Terminal Tab")
         let splitBtn = makeHeaderButton("Split", action: #selector(splitPaneClicked), tooltip: "New Parallel Terminal Pane")
-        let killBtn = makeHeaderButton("🗑", action: #selector(killActiveClicked), tooltip: "Kill Terminal")
+        let killBtn = makeSymbolButton("trash", action: #selector(killActiveClicked), tooltip: "Kill Terminal")
         let clearBtn = makeHeaderButton("Clear", action: #selector(clearClicked), tooltip: "Clear Terminal")
         dockBtn.bezelStyle = .rounded
         dockBtn.controlSize = .mini
         dockBtn.font = NSFont.systemFont(ofSize: 10)
-        dockBtn.toolTip = "Move Terminal (or drag header)"
+        dockBtn.toolTip = "Move Terminal"
         dockBtn.target = self
         dockBtn.action = #selector(dockClicked)
         dockBtn.translatesAutoresizingMaskIntoConstraints = false
-        let closeBtn = makeHeaderButton("×", action: #selector(closeClicked), tooltip: "Close Terminal Pane")
+        let closeBtn = makeSymbolButton("xmark", action: #selector(closeClicked), tooltip: "Close Terminal Pane")
 
         header.addSubview(grip)
         header.addSubview(tabsStack)
@@ -1101,6 +1131,17 @@ final class TerminalView: NSView {
         btn.bezelStyle = .rounded
         btn.controlSize = .mini
         btn.font = NSFont.systemFont(ofSize: 10)
+        btn.toolTip = tooltip
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        return btn
+    }
+
+    private func makeSymbolButton(_ symbolName: String, action: Selector, tooltip: String) -> HandCursorButton {
+        let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+        let btn = HandCursorButton(image: img ?? NSImage(), target: self, action: action)
+        btn.bezelStyle = .rounded
+        btn.controlSize = .mini
         btn.toolTip = tooltip
         btn.translatesAutoresizingMaskIntoConstraints = false
         return btn

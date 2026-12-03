@@ -40,11 +40,11 @@ final class FindReplaceBar: NSView, NSTextFieldDelegate {
         caseButton.action = #selector(triggerSearch)
         caseButton.font = NSFont.systemFont(ofSize: 11)
 
-        let prevBtn = makeButton("◀", action: #selector(prevClicked))
-        let nextBtn = makeButton("▶", action: #selector(nextClicked))
+        let prevBtn = makeIconButton("chevron.up", tooltip: "Previous Match", action: #selector(prevClicked))
+        let nextBtn = makeIconButton("chevron.down", tooltip: "Next Match", action: #selector(nextClicked))
         let replaceBtn = makeButton("Replace", action: #selector(replaceClicked))
         let replaceAllBtn = makeButton("All", action: #selector(replaceAllClicked))
-        let closeBtn = makeButton("✕", action: #selector(closeClicked))
+        let closeBtn = makeIconButton("xmark", tooltip: "Close Find", action: #selector(closeClicked))
 
         let topRow = NSStackView(views: [findField, caseButton, countLabel, prevBtn, nextBtn, closeBtn])
         topRow.orientation = .horizontal
@@ -74,10 +74,20 @@ final class FindReplaceBar: NSView, NSTextFieldDelegate {
         ])
     }
 
-    private func makeButton(_ title: String, action: Selector) -> NSButton {
-        let btn = NSButton(title: title, target: self, action: action)
+    private func makeButton(_ title: String, action: Selector) -> HandCursorButton {
+        let btn = HandCursorButton(title: title, target: self, action: action)
         btn.bezelStyle = .rounded
         btn.controlSize = .small
+        return btn
+    }
+
+    private func makeIconButton(_ symbolName: String, tooltip: String, action: Selector) -> HandCursorButton {
+        let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
+        let btn = HandCursorButton(image: img ?? NSImage(), target: self, action: action)
+        btn.bezelStyle = .rounded
+        btn.controlSize = .small
+        btn.toolTip = tooltip
         return btn
     }
 
