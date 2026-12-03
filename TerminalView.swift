@@ -170,10 +170,27 @@ private final class TerminalCanvasView: NSView {
         return (r, c)
     }
 
+    private var isTabPressed = false
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 48 {
+            isTabPressed = false
+        }
+        super.keyUp(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
         if flags.contains(.command) {
+            if event.keyCode == 51 {
+                sendByte(0x15) // Ctrl+U: delete to beginning of line
+                return
+            }
+            if event.keyCode == 117 {
+                sendByte(0x0B) // Ctrl+K: delete to end of line
+                return
+            }
             if let chars = event.charactersIgnoringModifiers?.lowercased() {
                 if chars == "c" { copySelection(); return }
                 if chars == "v" { pasteToPTY(); return }
@@ -201,9 +218,18 @@ private final class TerminalCanvasView: NSView {
 
         switch event.keyCode {
         case 36, 76: sendString("\r"); return
-        case 51: sendByte(0x7F); return
+        case 51:
+            if flags.contains(.option) || isTabPressed {
+                sendString("\u{1B}\u{7F}") // Word delete (Option+Delete or Tab+Delete)
+            } else {
+                sendByte(0x7F)
+            }
+            return
         case 117: sendString("\u{1B}[3~"); return
-        case 48: sendString("\t"); return
+        case 48:
+            isTabPressed = true
+            sendString("\t")
+            return
         case 53: sendByte(0x1B); return
         case 126: sendString("\u{1B}[A"); return
         case 125: sendString("\u{1B}[B"); return

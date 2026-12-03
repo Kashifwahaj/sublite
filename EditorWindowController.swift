@@ -75,6 +75,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let encodingLabel = NSTextField(labelWithString: "|  UTF-8")
     private let previewBtn = NSButton(title: "Preview", target: nil, action: nil)
     private let terminalBtn = NSButton(title: "Terminal", target: nil, action: nil)
+    private let editorBtn = NSButton(title: "Editor", target: nil, action: nil)
+    private let editorCloseBtn = NSButton(title: "×", target: nil, action: nil)
     private let terminalDockBtn = NSButton(title: "Term: Bottom", target: nil, action: nil)
     private let sidebarSideBtn = NSButton(title: "Sidebar: Left", target: nil, action: nil)
     private let openInBrowserBtn = NSButton(title: "  Open in Browser  ", target: nil, action: nil)
@@ -179,8 +181,24 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         openInBrowserBtn.isHidden = true
         rightPane.addSubview(openInBrowserBtn)
 
+        editorCloseBtn.isBordered = false
+        editorCloseBtn.wantsLayer = true
+        editorCloseBtn.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.92).cgColor
+        editorCloseBtn.layer?.cornerRadius = 4
+        editorCloseBtn.font = NSFont.systemFont(ofSize: 14, weight: .medium)
+        editorCloseBtn.contentTintColor = NSColor(white: 0.78, alpha: 1.0)
+        editorCloseBtn.toolTip = "Close Editor"
+        editorCloseBtn.target = self
+        editorCloseBtn.action = #selector(editorButtonClicked)
+        editorCloseBtn.translatesAutoresizingMaskIntoConstraints = false
+        rightPane.addSubview(editorCloseBtn)
+
         findBarHeightConstraint = findBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
+            editorCloseBtn.topAnchor.constraint(equalTo: rightPane.topAnchor, constant: 6),
+            editorCloseBtn.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -14),
+            editorCloseBtn.widthAnchor.constraint(equalToConstant: 22),
+            editorCloseBtn.heightAnchor.constraint(equalToConstant: 22),
             lineNumberView.topAnchor.constraint(equalTo: rightPane.topAnchor),
             lineNumberView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
             lineNumberView.bottomAnchor.constraint(equalTo: findBar.topAnchor),
@@ -251,7 +269,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
         pathLabel.lineBreakMode = .byTruncatingHead
 
-        for btn in [previewBtn, sidebarSideBtn, terminalBtn, terminalDockBtn] {
+        for btn in [previewBtn, sidebarSideBtn, editorBtn, terminalBtn, terminalDockBtn] {
             btn.isBordered = false
             btn.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
             btn.contentTintColor = NSColor(white: 0.78, alpha: 1.0)
@@ -261,6 +279,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
         previewBtn.action = #selector(previewButtonClicked)
         sidebarSideBtn.action = #selector(sidebarSideButtonClicked)
+        editorBtn.action = #selector(editorButtonClicked)
         terminalBtn.action = #selector(terminalButtonClicked)
         terminalDockBtn.action = #selector(terminalDockButtonClicked)
 
@@ -296,7 +315,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             terminalBtn.trailingAnchor.constraint(equalTo: terminalDockBtn.leadingAnchor, constant: -10),
             terminalBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
-            sidebarSideBtn.trailingAnchor.constraint(equalTo: terminalBtn.leadingAnchor, constant: -12),
+            editorBtn.trailingAnchor.constraint(equalTo: terminalBtn.leadingAnchor, constant: -10),
+            editorBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+
+            sidebarSideBtn.trailingAnchor.constraint(equalTo: editorBtn.leadingAnchor, constant: -12),
             sidebarSideBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
             previewBtn.trailingAnchor.constraint(equalTo: sidebarSideBtn.leadingAnchor, constant: -12),
@@ -346,6 +368,13 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     func openFile(_ url: URL) {
+        if editorPreviewSplitView.isHidden {
+            editorPreviewSplitView.isHidden = false
+            rightSplitView.adjustSubviews()
+            if !terminalView.isHidden {
+                positionTerminalHalf()
+            }
+        }
         do {
             let content: String
             if let utf8 = try? String(contentsOf: url, encoding: .utf8) {
@@ -460,6 +489,29 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         )
     }
 
+    @objc private func editorButtonClicked() {
+        toggleEditor()
+    }
+
+    func toggleEditor() {
+        editorPreviewSplitView.isHidden.toggle()
+        if editorPreviewSplitView.isHidden {
+            if terminalView.isHidden {
+                terminalView.isHidden = false
+                let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
+                terminalView.ensureStarted(in: dir)
+            }
+            rightSplitView.adjustSubviews()
+            terminalView.focusTerminal()
+        } else {
+            rightSplitView.adjustSubviews()
+            if !terminalView.isHidden {
+                positionTerminalHalf()
+            }
+            window?.makeFirstResponder(textView)
+        }
+    }
+
     @objc private func terminalButtonClicked() {
         toggleTerminal()
     }
@@ -471,11 +523,19 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     func toggleTerminal() {
         terminalView.isHidden.toggle()
         if !terminalView.isHidden {
-            positionTerminalHalf()
+            if !editorPreviewSplitView.isHidden {
+                positionTerminalHalf()
+            } else {
+                rightSplitView.adjustSubviews()
+            }
             let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
             terminalView.ensureStarted(in: dir)
             terminalView.focusTerminal()
         } else {
+            if editorPreviewSplitView.isHidden {
+                editorPreviewSplitView.isHidden = false
+                rightSplitView.adjustSubviews()
+            }
             window?.makeFirstResponder(textView)
         }
     }
