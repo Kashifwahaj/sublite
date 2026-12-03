@@ -77,6 +77,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let terminalBtn = NSButton(title: "Terminal", target: nil, action: nil)
     private let terminalDockBtn = NSButton(title: "Term: Bottom", target: nil, action: nil)
     private let sidebarSideBtn = NSButton(title: "Sidebar: Left", target: nil, action: nil)
+    private let openInBrowserBtn = NSButton(title: "  Open in Browser  ", target: nil, action: nil)
     private var isSidebarOnRight = false
     private var terminalDockPosition: TerminalDockPosition = .bottom
 
@@ -164,6 +165,20 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         rightPane.addSubview(editorScrollView)
         rightPane.addSubview(findBar)
 
+        openInBrowserBtn.isBordered = false
+        openInBrowserBtn.wantsLayer = true
+        openInBrowserBtn.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.92).cgColor
+        openInBrowserBtn.layer?.cornerRadius = 6
+        openInBrowserBtn.layer?.borderWidth = 1
+        openInBrowserBtn.layer?.borderColor = NSColor(white: 1.0, alpha: 0.18).cgColor
+        openInBrowserBtn.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        openInBrowserBtn.contentTintColor = NSColor(white: 0.92, alpha: 1.0)
+        openInBrowserBtn.target = self
+        openInBrowserBtn.action = #selector(openInBrowserButtonClicked)
+        openInBrowserBtn.translatesAutoresizingMaskIntoConstraints = false
+        openInBrowserBtn.isHidden = true
+        rightPane.addSubview(openInBrowserBtn)
+
         findBarHeightConstraint = findBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             lineNumberView.topAnchor.constraint(equalTo: rightPane.topAnchor),
@@ -179,7 +194,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             findBar.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
             findBar.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor),
             findBar.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
-            findBarHeightConstraint
+            findBarHeightConstraint,
+
+            openInBrowserBtn.topAnchor.constraint(equalTo: rightPane.topAnchor, constant: 10),
+            openInBrowserBtn.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -14),
+            openInBrowserBtn.heightAnchor.constraint(equalToConstant: 24)
         ])
 
         // Editor + Markdown Preview split
@@ -612,12 +631,20 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
     }
 
+    @objc private func openInBrowserButtonClicked() {
+        guard let url = currentFileURL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     private func updateChrome() {
         let name = currentFileURL?.lastPathComponent ?? "Untitled"
         let dot = isDirty ? " ●" : ""
         window?.title = "\(name)\(dot) — SubLite"
         pathLabel.stringValue = (currentFileURL?.path ?? "Untitled") + dot
         langPopup.selectItem(withTitle: currentLanguage.rawValue)
+        let ext = currentFileURL?.pathExtension.lowercased()
+        let isHTMLFile = (ext == "html" || ext == "htm")
+        openInBrowserBtn.isHidden = !(isHTMLFile && currentFileURL != nil)
         updateCursorPosition()
     }
 

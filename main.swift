@@ -42,6 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // App Menu
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
+        let reloadItem = NSMenuItem(title: "Reload App", action: #selector(reloadApp), keyEquivalent: "R")
+        reloadItem.keyEquivalentModifierMask = [.command, .shift]
+        appMenu.addItem(reloadItem)
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit SubLite", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
@@ -102,6 +106,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(viewItem)
 
         NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func reloadApp() {
+        let bundlePath = Bundle.main.bundleURL.path
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        task.arguments = ["-n", bundlePath]
+        try? task.run()
+        NSApplication.shared.terminate(nil)
     }
 
     @objc private func newFile() { editorController?.newFile() }
