@@ -116,7 +116,7 @@ private final class TerminalCanvasView: NSView {
     var onResizeGrid: ((UInt16, UInt16) -> Void)?
 
     override var isFlipped: Bool { true }
-    override var isOpaque: Bool { true }
+    override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
 
     override init(frame frameRect: NSRect) {
@@ -1018,8 +1018,6 @@ final class TerminalView: NSView {
     }
 
     private func setupUI() {
-        header.wantsLayer = true
-        header.layer?.backgroundColor = Theme.statusBg.cgColor
         header.translatesAutoresizingMaskIntoConstraints = false
 
         let grip = NSTextField(labelWithString: "⠿")
@@ -1054,9 +1052,11 @@ final class TerminalView: NSView {
         header.addSubview(dockBtn)
         header.addSubview(closeBtn)
 
+        contentHost.wantsLayer = true
+        contentHost.layer?.masksToBounds = true
         contentHost.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(header)
         addSubview(contentHost)
+        addSubview(header)
 
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor),
@@ -1160,6 +1160,7 @@ final class TerminalView: NSView {
 
         for sub in contentHost.subviews { sub.removeFromSuperview() }
         let canvas = sessions[index].canvas
+        canvas.wantsLayer = true
         contentHost.addSubview(canvas)
         NSLayoutConstraint.activate([
             canvas.topAnchor.constraint(equalTo: contentHost.topAnchor),
@@ -1181,11 +1182,8 @@ final class TerminalView: NSView {
             let btn = HandCursorButton(title: " \(session.title) ", target: self, action: #selector(tabClicked(_:)))
             btn.tag = idx
             btn.isBordered = false
-            btn.wantsLayer = true
             btn.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: isActive ? .semibold : .regular)
             btn.contentTintColor = isActive ? NSColor.white : Theme.gutterText
-            btn.layer?.backgroundColor = (isActive ? Theme.background : NSColor.clear).cgColor
-            btn.layer?.cornerRadius = 4
             tabsStack.addArrangedSubview(btn)
         }
     }
