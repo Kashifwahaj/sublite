@@ -1,0 +1,19 @@
+# Build artifacts
+SubLite.app/
+*.dSYM/
+*.o
+.build/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode / SwiftPM / Editors
+xcuserdata/
+*.xcworkspace/
+*.xcodeproj/
+.swiftpm/
+.vscode/
+.idea/

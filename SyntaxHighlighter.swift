@@ -1,0 +1,189 @@
+import AppKit
+
+extension NSColor {
+    convenience init(hex: UInt32, alpha: CGFloat = 1.0) {
+        let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+        let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+        let b = CGFloat(hex & 0xFF) / 255.0
+        self.init(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
+
+    static func fromCSSHex(_ str: String) -> NSColor? {
+        var cleaned = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("#") { cleaned.removeFirst() }
+        if cleaned.count == 3 {
+            cleaned = cleaned.map { "\($0)\($0)" }.joined()
+        }
+        guard cleaned.count == 6, let val = UInt32(cleaned, radix: 16) else { return nil }
+        return NSColor(hex: val)
+    }
+}
+
+enum CodeLanguage: String, CaseIterable {
+    case plainText = "Plain Text"
+    case html = "HTML"
+    case css = "CSS"
+    case javascript = "JavaScript"
+    case typescript = "TypeScript"
+    case json = "JSON"
+    case java = "Java"
+
+    static func detect(from url: URL?) -> CodeLanguage {
+        guard let ext = url?.pathExtension.lowercased() else { return .plainText }
+        switch ext {
+        case "html", "htm", "xml", "svg": return .html
+        case "css", "scss", "less": return .css
+        case "js", "mjs", "cjs", "jsx": return .javascript
+        case "ts", "tsx": return .typescript
+        case "json": return .json
+        case "java": return .java
+        default: return .plainText
+        }
+    }
+}
+
+struct Theme {
+    static let background   = NSColor(hex: 0x272822)
+    static let sidebarBg    = NSColor(hex: 0x1E1F1C)
+    static let statusBg     = NSColor(hex: 0x1A1B18)
+    static let gutterBg     = NSColor(hex: 0x272822)
+    static let gutterText   = NSColor(hex: 0x75715E)
+    static let text         = NSColor(hex: 0xF8F8F2)
+    static let keyword      = NSColor(hex: 0xF92672) // Pink/Red
+    static let string       = NSColor(hex: 0xE6DB74) // Yellow
+    static let number       = NSColor(hex: 0xAE81FF) // Purple
+    static let comment      = NSColor(hex: 0x75715E) // Muted Olive
+    static let function     = NSColor(hex: 0xA6E22E) // Green
+    static let typeOrTag    = NSColor(hex: 0x66D9EF) // Cyan
+    static let attribute    = NSColor(hex: 0xA6E22E) // Green
+    static let selection    = NSColor(hex: 0x49483E)
+    static let findMatch    = NSColor(hex: 0xFFE792, alpha: 0.35)
+    static let activeMatch  = NSColor(hex: 0xFD971F, alpha: 0.65)
+}
+
+final class SyntaxHighlighter {
+    private struct Rule {
+        let regex: NSRegularExpression
+        let color: NSColor
+        let group: Int
+    }
+
+    private static func makeRule(_ pattern: String, _ color: NSColor, options: NSRegularExpression.Options = [], group: Int = 0) -> Rule {
+        let regex = try! NSRegularExpression(pattern: pattern, options: options)
+        return Rule(regex: regex, color: color, group: group)
+    }
+
+    private static let hexColorRegex = try! NSRegularExpression(pattern: "#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\\b")
+
+    private static let jsRules: [Rule] = [
+        makeRule("\\b(const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|default|try|catch|finally|throw|new|class|extends|super|import|export|from|as|async|await|typeof|instanceof|in|of|this|null|undefined|true|false|interface|type|enum|implements|public|private|protected|readonly)\\b", Theme.keyword),
+        makeRule("\\b(console|window|document|Array|Object|String|Number|Boolean|Promise|Map|Set|JSON|Math|Date|Error|RegExp|fetch|setTimeout|setInterval)\\b", Theme.typeOrTag),
+        makeRule("\\b([A-Za-z_$][A-Za-z0-9_$]*)\\s*(?=\\()", Theme.function, group: 1),
+        makeRule("\\b\\d+(\\.\\d+)?\\b", Theme.number),
+        makeRule("`(?:\\\\.|[^`\\\\])*`|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
+        makeRule("//.*", Theme.comment),
+        makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
+    ]
+
+    private static let htmlRules: [Rule] = [
+        makeRule("</?([A-Za-z][A-Za-z0-9-]*)", Theme.keyword, group: 1),
+        makeRule("\\s([A-Za-z-:]+)(?=\\s*=)", Theme.attribute, group: 1),
+        makeRule("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
+        makeRule("<!DOCTYPE[^>]*>", Theme.typeOrTag, options: .caseInsensitive),
+        makeRule("<!--[\\s\\S]*?-->", Theme.comment)
+    ]
+
+    private static let cssRules: [Rule] = [
+        makeRule("@[A-Za-z-]+", Theme.keyword),
+        makeRule("([.#]?[A-Za-z_-][A-Za-z0-9_-]*)\\s*(?=\\{|,)", Theme.function, group: 1),
+        makeRule("([A-Za-z-]+)\\s*(?=:)", Theme.typeOrTag, group: 1),
+        makeRule("\\b\\d+(\\.\\d+)?(px|em|rem|%|vh|vw|s|ms|deg|fr)?\\b", Theme.number),
+        makeRule("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
+        makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
+    ]
+
+    private static let jsonRules: [Rule] = [
+        makeRule("\"(?:\\\\.|[^\"\\\\])*\"\\s*(?=:)", Theme.typeOrTag),
+        makeRule(":\\s*(\"(?:\\\\.|[^\"\\\\])*\")", Theme.string, group: 1),
+        makeRule("\\b(true|false|null)\\b", Theme.keyword),
+        makeRule("-?\\b\\d+(\\.\\d+)?([eE][+-]?\\d+)?\\b", Theme.number)
+    ]
+
+    private static let javaRules: [Rule] = [
+        makeRule("\\b(abstract|assert|boolean|break|byte|case|catch|char|class|const|continue|default|do|double|else|enum|extends|final|finally|float|for|goto|if|implements|import|instanceof|int|interface|long|native|new|package|private|protected|public|record|return|sealed|short|static|strictfp|super|switch|synchronized|this|throw|throws|transient|try|var|void|volatile|while|yield|permits|non-sealed|true|false|null)\\b", Theme.keyword),
+        makeRule("@[A-Za-z_][A-Za-z0-9_]*", Theme.attribute),
+        makeRule("\\b(String|Object|Integer|Long|Double|Float|Boolean|Character|Byte|Short|Void|System|Math|List|ArrayList|Map|HashMap|Set|HashSet|Optional|Stream|Collections|Arrays|Exception|RuntimeException|Throwable|Thread|Runnable|Override|Deprecated|SuppressWarnings)\\b", Theme.typeOrTag),
+        makeRule("\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()", Theme.function, group: 1),
+        makeRule("\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?[fFdDlL]?)\\b", Theme.number),
+        makeRule("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
+        makeRule("//.*", Theme.comment),
+        makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
+    ]
+
+    private static var cachedFont: NSFont?
+    private static var cachedBaseAttrs: [NSAttributedString.Key: Any] = [:]
+
+    static func highlight(textStorage: NSTextStorage, language: CodeLanguage, font: NSFont, range targetRange: NSRange? = nil) {
+        let string = textStorage.string
+        let totalLength = (string as NSString).length
+        guard totalLength > 0 else { return }
+
+        let range: NSRange
+        if let targetRange = targetRange {
+            let clampedLoc = max(0, min(targetRange.location, totalLength))
+            let clampedLen = max(0, min(targetRange.length, totalLength - clampedLoc))
+            range = NSRange(location: clampedLoc, length: clampedLen)
+        } else {
+            range = NSRange(location: 0, length: totalLength)
+        }
+        guard range.length > 0 else { return }
+
+        if cachedFont !== font {
+            cachedFont = font
+            cachedBaseAttrs = [
+                .foregroundColor: Theme.text,
+                .font: font
+            ]
+        }
+
+        textStorage.beginEditing()
+        textStorage.setAttributes(cachedBaseAttrs, range: range)
+
+        let rules: [Rule]
+        switch language {
+        case .javascript, .typescript: rules = jsRules
+        case .html: rules = htmlRules
+        case .css: rules = cssRules
+        case .json: rules = jsonRules
+        case .java: rules = javaRules
+        case .plainText: rules = []
+        }
+
+        for rule in rules {
+            rule.regex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
+                guard let match = match, match.numberOfRanges > rule.group else { return }
+                let matchRange = match.range(at: rule.group)
+                if matchRange.location != NSNotFound {
+                    textStorage.addAttribute(.foregroundColor, value: rule.color, range: matchRange)
+                }
+            }
+        }
+
+        // Visual color underline for hex color literals in web files
+        if language == .css || language == .html || language == .javascript || language == .typescript {
+            let nsString = string as NSString
+            hexColorRegex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
+                guard let match = match else { return }
+                let hexStr = nsString.substring(with: match.range)
+                if let swatchColor = NSColor.fromCSSHex(hexStr) {
+                    textStorage.addAttributes([
+                        .underlineStyle: NSUnderlineStyle.thick.rawValue,
+                        .underlineColor: swatchColor
+                    ], range: match.range)
+                }
+            }
+        }
+
+        textStorage.endEditing()
+    }
+}
