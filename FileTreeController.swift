@@ -41,7 +41,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     let scrollView = NSScrollView()
     let outlineView = NSOutlineView()
     private let headerLabel = NSTextField(labelWithString: "EXPLORER")
-    private let openBtn = NSButton(title: "Open Folder…", target: nil, action: nil)
+    private let openBtn = HandCursorButton(title: "Open Folder…", target: nil, action: nil)
     private var rootNode: FileNode?
     var onSelectFile: ((URL) -> Void)?
     var onOpenFolderRequested: (() -> Void)?

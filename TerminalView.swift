@@ -8,6 +8,63 @@ private struct TerminalCell {
     var bold: Bool = false
 }
 
+final class TerminalHeaderView: NSView {
+    var onDragStart: ((NSEvent) -> Void)?
+    var onDragMoved: ((NSEvent) -> Void)?
+    var onDragEnded: ((NSEvent) -> Void)?
+    private var isDraggingPanel = false
+    private var downPoint: NSPoint = .zero
+    private var trackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.cursorUpdate, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.openHand.set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        downPoint = event.locationInWindow
+        isDraggingPanel = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let pt = event.locationInWindow
+        if !isDraggingPanel {
+            let dist = hypot(pt.x - downPoint.x, pt.y - downPoint.y)
+            if dist > 5 {
+                isDraggingPanel = true
+                onDragStart?(event)
+            }
+        }
+        if isDraggingPanel {
+            onDragMoved?(event)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isDraggingPanel {
+            isDraggingPanel = false
+            onDragEnded?(event)
+        }
+    }
+}
+
 private final class TerminalCanvasView: NSView {
     private var cols: Int = 80
     private var rows: Int = 24
@@ -31,19 +88,20 @@ private final class TerminalCanvasView: NSView {
     private var currentBold = false
     private var inverseVideo = false
 
-    // Selection (in visual row/col)
+    // Selection (only active when user drags across cells)
+    private var dragOrigin: (row: Int, col: Int)?
     private var selStart: (row: Int, col: Int)?
     private var selEnd: (row: Int, col: Int)?
 
     private var escBuffer = ""
     private var inEsc = false
 
-    let termFont = NSFont(name: "SF Mono", size: 12) ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-    private lazy var boldFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .bold)
-    private lazy var cellWidth: CGFloat = max(6.5, ("M" as NSString).size(withAttributes: [.font: termFont]).width)
-    private lazy var cellHeight: CGFloat = max(14.0, ceil(termFont.ascender - termFont.descender + termFont.leading + 2))
-    private let padX: CGFloat = 8
-    private let padY: CGFloat = 6
+    let termFont = NSFont(name: "SF Mono", size: 12.5) ?? NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+    private lazy var boldFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
+    private lazy var cellWidth: CGFloat = max(6.8, ("M" as NSString).size(withAttributes: [.font: termFont]).width)
+    private lazy var cellHeight: CGFloat = max(15.0, ceil(termFont.ascender - termFont.descender + termFont.leading + 3))
+    private let padX: CGFloat = 10
+    private let padY: CGFloat = 8
 
     var onSendBytes: ((Data) -> Void)?
     var onClear: (() -> Void)?
@@ -59,6 +117,11 @@ private final class TerminalCanvasView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .iBeam)
+    }
 
     private func blankRow(width: Int) -> [TerminalCell] {
         [TerminalCell](repeating: TerminalCell(), count: max(1, width))
@@ -117,6 +180,7 @@ private final class TerminalCanvasView: NSView {
         scrollOffset = 0
         selStart = nil
         selEnd = nil
+        dragOrigin = nil
         needsDisplay = true
     }
 
@@ -152,16 +216,27 @@ private final class TerminalCanvasView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let pt = convert(event.locationInWindow, from: nil)
-        let pos = cellAt(point: pt)
-        selStart = pos
-        selEnd = pos
-        needsDisplay = true
+        dragOrigin = cellAt(point: pt)
+        if selStart != nil || selEnd != nil {
+            selStart = nil
+            selEnd = nil
+            needsDisplay = true
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard let origin = dragOrigin else { return }
         let pt = convert(event.locationInWindow, from: nil)
-        selEnd = cellAt(point: pt)
-        needsDisplay = true
+        let pos = cellAt(point: pt)
+        if pos.row != origin.row || pos.col != origin.col {
+            selStart = origin
+            selEnd = pos
+            needsDisplay = true
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragOrigin = nil
     }
 
     private func cellAt(point: NSPoint) -> (row: Int, col: Int) {
@@ -184,11 +259,11 @@ private final class TerminalCanvasView: NSView {
 
         if flags.contains(.command) {
             if event.keyCode == 51 {
-                sendByte(0x15) // Ctrl+U: delete to beginning of line
+                sendByte(0x15) // Ctrl+U
                 return
             }
             if event.keyCode == 117 {
-                sendByte(0x0B) // Ctrl+K: delete to end of line
+                sendByte(0x0B) // Ctrl+K
                 return
             }
             if let chars = event.charactersIgnoringModifiers?.lowercased() {
@@ -220,7 +295,7 @@ private final class TerminalCanvasView: NSView {
         case 36, 76: sendString("\r"); return
         case 51:
             if flags.contains(.option) || isTabPressed {
-                sendString("\u{1B}\u{7F}") // Word delete (Option+Delete or Tab+Delete)
+                sendString("\u{1B}\u{7F}")
             } else {
                 sendByte(0x7F)
             }
@@ -303,18 +378,18 @@ private final class TerminalCanvasView: NSView {
             }
 
             switch sc.value {
-            case 0x1B: // ESC
+            case 0x1B:
                 inEsc = true
                 escBuffer = ""
-            case 0x0D: // CR
+            case 0x0D:
                 cursorCol = 0
-            case 0x0A, 0x0B, 0x0C: // LF / VT / FF
+            case 0x0A, 0x0B, 0x0C:
                 lineFeed()
-            case 0x08: // BS
+            case 0x08:
                 if cursorCol > 0 { cursorCol -= 1 }
-            case 0x09: // TAB
+            case 0x09:
                 cursorCol = min(cols - 1, ((cursorCol / 8) + 1) * 8)
-            case 0x07: // BEL
+            case 0x07:
                 break
             default:
                 if sc.value >= 0x20 {
@@ -374,11 +449,10 @@ private final class TerminalCanvasView: NSView {
         }
     }
 
-    /// Returns true when the escape sequence is complete (or aborted).
     private func processEscBuffer() -> Bool {
         guard let first = escBuffer.unicodeScalars.first else { return false }
 
-        if first == "[" { // CSI
+        if first == "[" {
             guard escBuffer.unicodeScalars.count >= 2,
                   let last = escBuffer.unicodeScalars.last else { return false }
             if last.value >= 0x40 && last.value <= 0x7E {
@@ -391,7 +465,7 @@ private final class TerminalCanvasView: NSView {
             return escBuffer.count > 64
         }
 
-        if first == "]" { // OSC: terminated by BEL (\x07) or ST (\x1B\\)
+        if first == "]" {
             if escBuffer.unicodeScalars.last?.value == 0x07 || escBuffer.hasSuffix("\u{1B}\\") {
                 return true
             }
@@ -402,7 +476,6 @@ private final class TerminalCanvasView: NSView {
             return escBuffer.unicodeScalars.count >= 2
         }
 
-        // Single-character ESC sequences
         switch first {
         case "7": savedCursor = (cursorRow, cursorCol)
         case "8": (cursorRow, cursorCol) = (min(rows - 1, savedCursor.0), min(cols - 1, savedCursor.1))
@@ -464,8 +537,7 @@ private final class TerminalCanvasView: NSView {
         let p0 = parts.first ?? 0
 
         switch cmd {
-        case "m":
-            applySGR(params)
+        case "m": applySGR(params)
         case "H", "f":
             let r = max(1, parts.count >= 1 && parts[0] > 0 ? parts[0] : 1)
             let c = max(1, parts.count >= 2 && parts[1] > 0 ? parts[1] : 1)
@@ -628,7 +700,10 @@ private final class TerminalCanvasView: NSView {
         let lastRow = min(rows - 1, Int(ceil((dirtyRect.maxY - padY) / cellHeight)))
         guard firstRow <= lastRow else { return }
 
-        let hasSelection = selStart != nil && selEnd != nil
+        let hasSelection: Bool = {
+            guard let a = selStart, let b = selEnd else { return false }
+            return a.row != b.row || a.col != b.col
+        }()
         let sA = selStart ?? (0, 0)
         let sB = selEnd ?? (0, 0)
         let normStart = (sA.row < sB.row || (sA.row == sB.row && sA.col <= sB.col)) ? sA : sB
@@ -638,10 +713,18 @@ private final class TerminalCanvasView: NSView {
             guard let rowCells = visibleRow(r) else { continue }
             let y = padY + CGFloat(r) * cellHeight
 
-            // Draw backgrounds & selection
+            // Compute last non-space column so selection doesn't highlight trailing empty space
+            var lastNonSpace = -1
+            for idx in stride(from: min(cols, rowCells.count) - 1, through: 0, by: -1) {
+                if rowCells[idx].ch != " " || rowCells[idx].bg != nil {
+                    lastNonSpace = idx
+                    break
+                }
+            }
+
             for c in 0..<min(cols, rowCells.count) {
                 let x = padX + CGFloat(c) * cellWidth
-                let isSelected = hasSelection && (
+                let isSelected = hasSelection && c <= lastNonSpace && (
                     (r > normStart.row && r < normEnd.row) ||
                     (r == normStart.row && r == normEnd.row && c >= normStart.col && c <= normEnd.col) ||
                     (r == normStart.row && r < normEnd.row && c >= normStart.col) ||
@@ -656,7 +739,6 @@ private final class TerminalCanvasView: NSView {
                 }
             }
 
-            // Batch consecutive characters with identical foreground/bold style
             var c = 0
             let limit = min(cols, rowCells.count)
             while c < limit {
@@ -685,187 +767,52 @@ private final class TerminalCanvasView: NSView {
             }
         }
 
-        // Draw cursor
+        // VS Code-style cursor
         if cursorVisible && scrollOffset == 0 && cursorRow >= 0 && cursorRow < rows && cursorCol >= 0 && cursorCol < cols {
             let cx = padX + CGFloat(cursorCol) * cellWidth
             let cy = padY + CGFloat(cursorRow) * cellHeight
             let cursorRect = NSRect(x: cx, y: cy, width: cellWidth, height: cellHeight)
             if window?.firstResponder === self {
-                NSColor(hex: 0x528BFF, alpha: 0.75).setFill()
+                NSColor(hex: 0xAEAFAD, alpha: 0.85).setFill()
                 cursorRect.fill()
                 if cursorCol < screen[cursorRow].count {
                     let ch = screen[cursorRow][cursorCol].ch
                     if ch != " " {
                         (String(ch) as NSString).draw(
                             at: NSPoint(x: cx, y: cy),
-                            withAttributes: [.font: termFont, .foregroundColor: NSColor.white]
+                            withAttributes: [.font: termFont, .foregroundColor: Theme.sidebarBg]
                         )
                     }
                 }
             } else {
-                NSColor(hex: 0x528BFF, alpha: 0.75).setStroke()
+                NSColor(hex: 0xAEAFAD, alpha: 0.65).setStroke()
                 NSBezierPath(rect: cursorRect.insetBy(dx: 0.5, dy: 0.5)).stroke()
             }
         }
     }
 }
 
-final class TerminalView: NSView {
-    private let canvas = TerminalCanvasView()
-    private let titleLabel = NSTextField(labelWithString: "TERMINAL  (zsh)")
-    private let dockBtn = NSButton(title: "Dock Right", target: nil, action: nil)
+private final class TerminalSession {
+    let id: Int
+    var title: String
+    let canvas = TerminalCanvasView()
+    var masterFD: Int32 = -1
+    var childPID: pid_t = 0
+    var readSource: DispatchSourceRead?
+    let ioQueue: DispatchQueue
+    var pendingUTF8 = Data()
+    var workingDirectory: URL?
+    var isStarted = false
 
-    private var masterFD: Int32 = -1
-    private var childPID: pid_t = 0
-    private var readSource: DispatchSourceRead?
-    private let ioQueue = DispatchQueue(label: "sublite.terminal.io")
-    private var pendingUTF8 = Data()
-
-    private var workingDirectory: URL?
-    private var isStarted = false
-
-    var onClose: (() -> Void)?
-    var onToggleDock: (() -> Void)?
-
-    var terminalText: String { canvas.currentText }
-
-    static let ansi16: [NSColor] = [
-        NSColor(hex: 0x282C34), // 0 Black
-        NSColor(hex: 0xE06C75), // 1 Red
-        NSColor(hex: 0x98C379), // 2 Green
-        NSColor(hex: 0xE5C07B), // 3 Yellow
-        NSColor(hex: 0x61AFEF), // 4 Blue
-        NSColor(hex: 0xC678DD), // 5 Magenta
-        NSColor(hex: 0x56B6C2), // 6 Cyan
-        NSColor(hex: 0xABB2BF), // 7 White
-        NSColor(hex: 0x5C6370), // 8 Bright Black
-        NSColor(hex: 0xE06C75), // 9 Bright Red
-        NSColor(hex: 0x98C379), // 10 Bright Green
-        NSColor(hex: 0xE5C07B), // 11 Bright Yellow
-        NSColor(hex: 0x61AFEF), // 12 Bright Blue
-        NSColor(hex: 0xC678DD), // 13 Bright Magenta
-        NSColor(hex: 0x56B6C2), // 14 Bright Cyan
-        NSColor(hex: 0xFFFFFF)  // 15 Bright White
-    ]
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.backgroundColor = Theme.sidebarBg.cgColor
-        setupUI()
+    init(id: Int, workingDirectory: URL?) {
+        self.id = id
+        self.title = "zsh \(id)"
+        self.workingDirectory = workingDirectory
+        self.ioQueue = DispatchQueue(label: "sublite.terminal.io.\(id)")
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
-
-    deinit {
-        stopSession()
-    }
-
-    private func setupUI() {
-        let header = NSView()
-        header.wantsLayer = true
-        header.layer?.backgroundColor = Theme.statusBg.cgColor
-        header.translatesAutoresizingMaskIntoConstraints = false
-
-        titleLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
-        titleLabel.textColor = Theme.gutterText
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        dockBtn.bezelStyle = .rounded
-        dockBtn.controlSize = .mini
-        dockBtn.font = NSFont.systemFont(ofSize: 10)
-        dockBtn.target = self
-        dockBtn.action = #selector(dockClicked)
-        dockBtn.translatesAutoresizingMaskIntoConstraints = false
-
-        let clearBtn = makeHeaderButton("Clear", action: #selector(clearClicked))
-        let restartBtn = makeHeaderButton("Restart", action: #selector(restartClicked))
-        let closeBtn = makeHeaderButton("✕", action: #selector(closeClicked))
-
-        header.addSubview(titleLabel)
-        header.addSubview(dockBtn)
-        header.addSubview(clearBtn)
-        header.addSubview(restartBtn)
-        header.addSubview(closeBtn)
-
-        canvas.translatesAutoresizingMaskIntoConstraints = false
-        canvas.onSendBytes = { [weak self] data in self?.writeToPTY(data) }
-        canvas.onClear = { [weak self] in self?.writeToPTY(Data([0x0C])) }
-        canvas.onResizeGrid = { [weak self] cols, rows in self?.resizePTY(cols: cols, rows: rows) }
-
-        addSubview(header)
-        addSubview(canvas)
-
-        NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: 26),
-
-            titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
-            titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: dockBtn.leadingAnchor, constant: -8),
-
-            closeBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
-            closeBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            restartBtn.trailingAnchor.constraint(equalTo: closeBtn.leadingAnchor, constant: -6),
-            restartBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            clearBtn.trailingAnchor.constraint(equalTo: restartBtn.leadingAnchor, constant: -6),
-            clearBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            dockBtn.trailingAnchor.constraint(equalTo: clearBtn.leadingAnchor, constant: -6),
-            dockBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            canvas.topAnchor.constraint(equalTo: header.bottomAnchor),
-            canvas.leadingAnchor.constraint(equalTo: leadingAnchor),
-            canvas.trailingAnchor.constraint(equalTo: trailingAnchor),
-            canvas.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
-    }
-
-    private func makeHeaderButton(_ title: String, action: Selector) -> NSButton {
-        let btn = NSButton(title: title, target: self, action: action)
-        btn.bezelStyle = .rounded
-        btn.controlSize = .mini
-        btn.font = NSFont.systemFont(ofSize: 10)
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        return btn
-    }
-
-    func updateDockTitle(isDockedRight: Bool) {
-        dockBtn.title = isDockedRight ? "Dock Bottom" : "Dock Right"
-    }
-
-    func focusTerminal() {
-        window?.makeFirstResponder(canvas)
-    }
-
-    func ensureStarted(in directory: URL?) {
-        if let dir = directory {
-            workingDirectory = dir
-            titleLabel.stringValue = "TERMINAL  —  \(dir.lastPathComponent)"
-        }
-        guard !isStarted else { return }
-        startSession()
-    }
-
-    func setWorkingDirectory(_ directory: URL) {
-        workingDirectory = directory
-        titleLabel.stringValue = "TERMINAL  —  \(directory.lastPathComponent)"
-        if isStarted {
-            let escaped = directory.path.replacingOccurrences(of: "'", with: "'\\''")
-            if let data = "cd '\(escaped)'\r".data(using: .utf8) {
-                writeToPTY(data)
-            }
-        }
-    }
-
-    func startSession() {
-        stopSession()
+    func start() {
+        stop()
         canvas.clearAll()
         isStarted = true
 
@@ -920,7 +867,7 @@ final class TerminalView: NSView {
         canvas.notifyGridSize()
     }
 
-    func stopSession() {
+    func stop() {
         readSource?.cancel()
         readSource = nil
         if childPID > 0 {
@@ -936,13 +883,7 @@ final class TerminalView: NSView {
         isStarted = false
     }
 
-    func sendInput(_ str: String) {
-        if let data = str.data(using: .utf8) {
-            writeToPTY(data)
-        }
-    }
-
-    private func writeToPTY(_ data: Data) {
+    func write(_ data: Data) {
         guard masterFD >= 0 else { return }
         let fd = masterFD
         ioQueue.async {
@@ -963,7 +904,7 @@ final class TerminalView: NSView {
         }
     }
 
-    private func resizePTY(cols: UInt16, rows: UInt16) {
+    func resize(cols: UInt16, rows: UInt16) {
         guard masterFD >= 0 else { return }
         var ws = winsize(ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0)
         _ = ioctl(masterFD, TIOCSWINSZ, &ws)
@@ -1002,19 +943,292 @@ final class TerminalView: NSView {
         }
         return (String(decoding: data, as: UTF8.self), Data())
     }
+}
+
+final class TerminalView: NSView {
+    private let header = TerminalHeaderView()
+    private let tabsStack = NSStackView()
+    private let contentHost = NSView()
+    private let dockBtn = HandCursorButton(title: "Bottom", target: nil, action: nil)
+
+    private var sessions: [TerminalSession] = []
+    private var activeSessionIndex = -1
+    private var nextSessionID = 1
+    private var workingDirectory: URL?
+
+    var onClose: (() -> Void)?
+    var onToggleDock: (() -> Void)?
+    var onSplitPane: (() -> Void)?
+    var onDragStart: ((NSEvent) -> Void)? {
+        get { header.onDragStart }
+        set { header.onDragStart = newValue }
+    }
+    var onDragMoved: ((NSEvent) -> Void)? {
+        get { header.onDragMoved }
+        set { header.onDragMoved = newValue }
+    }
+    var onDragEnded: ((NSEvent) -> Void)? {
+        get { header.onDragEnded }
+        set { header.onDragEnded = newValue }
+    }
+
+    var terminalText: String {
+        guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return "" }
+        return sessions[activeSessionIndex].canvas.currentText
+    }
+
+    static let ansi16: [NSColor] = [
+        NSColor(hex: 0x282C34), // 0 Black
+        NSColor(hex: 0xE06C75), // 1 Red
+        NSColor(hex: 0x98C379), // 2 Green
+        NSColor(hex: 0xE5C07B), // 3 Yellow
+        NSColor(hex: 0x61AFEF), // 4 Blue
+        NSColor(hex: 0xC678DD), // 5 Magenta
+        NSColor(hex: 0x56B6C2), // 6 Cyan
+        NSColor(hex: 0xABB2BF), // 7 White
+        NSColor(hex: 0x5C6370), // 8 Bright Black
+        NSColor(hex: 0xE06C75), // 9 Bright Red
+        NSColor(hex: 0x98C379), // 10 Bright Green
+        NSColor(hex: 0xE5C07B), // 11 Bright Yellow
+        NSColor(hex: 0x61AFEF), // 12 Bright Blue
+        NSColor(hex: 0xC678DD), // 13 Bright Magenta
+        NSColor(hex: 0x56B6C2), // 14 Bright Cyan
+        NSColor(hex: 0xFFFFFF)  // 15 Bright White
+    ]
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.sidebarBg.cgColor
+        setupUI()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    deinit {
+        for s in sessions { s.stop() }
+    }
+
+    private func setupUI() {
+        header.wantsLayer = true
+        header.layer?.backgroundColor = Theme.statusBg.cgColor
+        header.translatesAutoresizingMaskIntoConstraints = false
+
+        let grip = NSTextField(labelWithString: "⠿")
+        grip.font = NSFont.systemFont(ofSize: 12)
+        grip.textColor = Theme.gutterText
+        grip.translatesAutoresizingMaskIntoConstraints = false
+
+        tabsStack.orientation = .horizontal
+        tabsStack.spacing = 4
+        tabsStack.alignment = .centerY
+        tabsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let addBtn = makeHeaderButton("+", action: #selector(addTerminalClicked), tooltip: "New Terminal Tab")
+        let splitBtn = makeHeaderButton("Split", action: #selector(splitPaneClicked), tooltip: "New Parallel Terminal Pane")
+        let killBtn = makeHeaderButton("🗑", action: #selector(killActiveClicked), tooltip: "Kill Terminal")
+        let clearBtn = makeHeaderButton("Clear", action: #selector(clearClicked), tooltip: "Clear Terminal")
+        dockBtn.bezelStyle = .rounded
+        dockBtn.controlSize = .mini
+        dockBtn.font = NSFont.systemFont(ofSize: 10)
+        dockBtn.toolTip = "Move Terminal (or drag header)"
+        dockBtn.target = self
+        dockBtn.action = #selector(dockClicked)
+        dockBtn.translatesAutoresizingMaskIntoConstraints = false
+        let closeBtn = makeHeaderButton("×", action: #selector(closeClicked), tooltip: "Close Terminal Pane")
+
+        header.addSubview(grip)
+        header.addSubview(tabsStack)
+        header.addSubview(addBtn)
+        header.addSubview(splitBtn)
+        header.addSubview(killBtn)
+        header.addSubview(clearBtn)
+        header.addSubview(dockBtn)
+        header.addSubview(closeBtn)
+
+        contentHost.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(header)
+        addSubview(contentHost)
+
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: topAnchor),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: 28),
+
+            grip.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
+            grip.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            tabsStack.leadingAnchor.constraint(equalTo: grip.trailingAnchor, constant: 6),
+            tabsStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            tabsStack.trailingAnchor.constraint(lessThanOrEqualTo: addBtn.leadingAnchor, constant: -8),
+
+            closeBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
+            closeBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            dockBtn.trailingAnchor.constraint(equalTo: closeBtn.leadingAnchor, constant: -6),
+            dockBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            clearBtn.trailingAnchor.constraint(equalTo: dockBtn.leadingAnchor, constant: -6),
+            clearBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            killBtn.trailingAnchor.constraint(equalTo: clearBtn.leadingAnchor, constant: -6),
+            killBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            splitBtn.trailingAnchor.constraint(equalTo: killBtn.leadingAnchor, constant: -6),
+            splitBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            addBtn.trailingAnchor.constraint(equalTo: splitBtn.leadingAnchor, constant: -6),
+            addBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            contentHost.topAnchor.constraint(equalTo: header.bottomAnchor),
+            contentHost.leadingAnchor.constraint(equalTo: leadingAnchor),
+            contentHost.trailingAnchor.constraint(equalTo: trailingAnchor),
+            contentHost.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    private func makeHeaderButton(_ title: String, action: Selector, tooltip: String) -> HandCursorButton {
+        let btn = HandCursorButton(title: title, target: self, action: action)
+        btn.bezelStyle = .rounded
+        btn.controlSize = .mini
+        btn.font = NSFont.systemFont(ofSize: 10)
+        btn.toolTip = tooltip
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        return btn
+    }
+
+    func updateDockTitle(positionLabel: String) {
+        dockBtn.title = positionLabel
+    }
+
+    func focusTerminal() {
+        guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return }
+        window?.makeFirstResponder(sessions[activeSessionIndex].canvas)
+    }
+
+    func ensureStarted(in directory: URL?) {
+        if let dir = directory {
+            workingDirectory = dir
+        }
+        if sessions.isEmpty {
+            addNewSession()
+        }
+    }
+
+    func setWorkingDirectory(_ directory: URL) {
+        workingDirectory = directory
+        if activeSessionIndex >= 0 && activeSessionIndex < sessions.count {
+            let s = sessions[activeSessionIndex]
+            if s.isStarted {
+                let escaped = directory.path.replacingOccurrences(of: "'", with: "'\\''")
+                if let data = "cd '\(escaped)'\r".data(using: .utf8) {
+                    s.write(data)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func addNewSession() -> Int {
+        let session = TerminalSession(id: nextSessionID, workingDirectory: workingDirectory)
+        nextSessionID += 1
+
+        session.canvas.translatesAutoresizingMaskIntoConstraints = false
+        session.canvas.onSendBytes = { [weak session] data in session?.write(data) }
+        session.canvas.onClear = { [weak session] in session?.write(Data([0x0C])) }
+        session.canvas.onResizeGrid = { [weak session] cols, rows in session?.resize(cols: cols, rows: rows) }
+
+        sessions.append(session)
+        selectSession(at: sessions.count - 1)
+        session.start()
+        focusTerminal()
+        return sessions.count - 1
+    }
+
+    private func selectSession(at index: Int) {
+        guard index >= 0 && index < sessions.count else { return }
+        activeSessionIndex = index
+
+        for sub in contentHost.subviews { sub.removeFromSuperview() }
+        let canvas = sessions[index].canvas
+        contentHost.addSubview(canvas)
+        NSLayoutConstraint.activate([
+            canvas.topAnchor.constraint(equalTo: contentHost.topAnchor),
+            canvas.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
+            canvas.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor)
+        ])
+        rebuildTabsUI()
+        focusTerminal()
+    }
+
+    private func rebuildTabsUI() {
+        for v in tabsStack.arrangedSubviews {
+            tabsStack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        for (idx, session) in sessions.enumerated() {
+            let isActive = (idx == activeSessionIndex)
+            let btn = HandCursorButton(title: " \(session.title) ", target: self, action: #selector(tabClicked(_:)))
+            btn.tag = idx
+            btn.isBordered = false
+            btn.wantsLayer = true
+            btn.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: isActive ? .semibold : .regular)
+            btn.contentTintColor = isActive ? NSColor.white : Theme.gutterText
+            btn.layer?.backgroundColor = (isActive ? Theme.background : NSColor.clear).cgColor
+            btn.layer?.cornerRadius = 4
+            tabsStack.addArrangedSubview(btn)
+        }
+    }
+
+    func sendInput(_ str: String) {
+        guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count,
+              let data = str.data(using: .utf8) else { return }
+        sessions[activeSessionIndex].write(data)
+    }
+
+    @objc private func tabClicked(_ sender: NSButton) {
+        selectSession(at: sender.tag)
+    }
+
+    @objc private func addTerminalClicked() {
+        addNewSession()
+    }
+
+    @objc private func splitPaneClicked() {
+        onSplitPane?()
+    }
+
+    func stopAllSessions() {
+        for s in sessions { s.stop() }
+        sessions.removeAll()
+        activeSessionIndex = -1
+    }
+
+    @objc private func killActiveClicked() {
+        guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return }
+        sessions[activeSessionIndex].stop()
+        sessions.remove(at: activeSessionIndex)
+        if sessions.isEmpty {
+            activeSessionIndex = -1
+            for sub in contentHost.subviews { sub.removeFromSuperview() }
+            rebuildTabsUI()
+            onClose?()
+        } else {
+            let nextIdx = min(activeSessionIndex, sessions.count - 1)
+            selectSession(at: nextIdx)
+        }
+    }
 
     @objc private func dockClicked() {
         onToggleDock?()
     }
 
     @objc private func clearClicked() {
-        canvas.clearAll()
-        writeToPTY(Data([0x0C]))
-    }
-
-    @objc private func restartClicked() {
-        startSession()
-        focusTerminal()
+        guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return }
+        sessions[activeSessionIndex].canvas.clearAll()
+        sessions[activeSessionIndex].write(Data([0x0C]))
     }
 
     @objc private func closeClicked() {

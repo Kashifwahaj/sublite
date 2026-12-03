@@ -66,6 +66,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         case bottom = "Bottom"
         case right = "Right"
         case left = "Left"
+        case top = "Top"
     }
 
     // Bottom status bar controls
@@ -73,14 +74,21 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let cursorLabel = NSTextField(labelWithString: "Ln 1, Col 1")
     private let langPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let encodingLabel = NSTextField(labelWithString: "|  UTF-8")
-    private let previewBtn = NSButton(title: "Preview", target: nil, action: nil)
-    private let terminalBtn = NSButton(title: "Terminal", target: nil, action: nil)
-    private let editorBtn = NSButton(title: "Editor", target: nil, action: nil)
-    private let editorCloseBtn = NSButton(title: "×", target: nil, action: nil)
-    private let terminalDockBtn = NSButton(title: "Term: Bottom", target: nil, action: nil)
-    private let sidebarSideBtn = NSButton(title: "Sidebar: Left", target: nil, action: nil)
-    private let openInBrowserBtn = NSButton(title: "  Open in Browser  ", target: nil, action: nil)
+    private let previewBtn = HandCursorButton(title: "Preview", target: nil, action: nil)
+    private let terminalBtn = HandCursorButton(title: "Terminal", target: nil, action: nil)
+    private let editorBtn = HandCursorButton(title: "Editor", target: nil, action: nil)
+    private let editorCloseBtn = HandCursorButton(title: "×", target: nil, action: nil)
+    private let terminalDockBtn = HandCursorButton(title: "Term: Bottom", target: nil, action: nil)
+    private let sidebarSideBtn = HandCursorButton(title: "Sidebar: Left", target: nil, action: nil)
+    private let wrapBtn = HandCursorButton(title: "Wrap: Off", target: nil, action: nil)
+    private let openInBrowserBtn = HandCursorButton(title: "  Open in Browser  ", target: nil, action: nil)
+    private let editorDragHandle = TerminalHeaderView()
+    private let dropPreviewView = NSView()
+    private var extraTerminals: [TerminalView] = []
+    private weak var draggedPane: NSView?
+    private var pendingHoveredRegion: TerminalDockPosition?
     private var isSidebarOnRight = false
+    private var isWordWrapEnabled = false
     private var terminalDockPosition: TerminalDockPosition = .bottom
 
     private var currentFileURL: URL?
@@ -193,12 +201,39 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         editorCloseBtn.translatesAutoresizingMaskIntoConstraints = false
         rightPane.addSubview(editorCloseBtn)
 
+        let gripLabel = NSTextField(labelWithString: "⠿")
+        gripLabel.font = NSFont.systemFont(ofSize: 12)
+        gripLabel.textColor = Theme.gutterText
+        gripLabel.translatesAutoresizingMaskIntoConstraints = false
+        editorDragHandle.wantsLayer = true
+        editorDragHandle.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.85).cgColor
+        editorDragHandle.layer?.cornerRadius = 4
+        editorDragHandle.toolTip = "Drag Editor to Reposition"
+        editorDragHandle.translatesAutoresizingMaskIntoConstraints = false
+        editorDragHandle.addSubview(gripLabel)
+        editorDragHandle.onDragMoved = { [weak self] event in
+            guard let self = self else { return }
+            self.updateDropPreview(for: event, pane: self.editorPreviewSplitView)
+        }
+        editorDragHandle.onDragEnded = { [weak self] _ in
+            self?.commitDropPreview()
+        }
+        rightPane.addSubview(editorDragHandle)
+
         findBarHeightConstraint = findBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             editorCloseBtn.topAnchor.constraint(equalTo: rightPane.topAnchor, constant: 6),
             editorCloseBtn.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -14),
             editorCloseBtn.widthAnchor.constraint(equalToConstant: 22),
             editorCloseBtn.heightAnchor.constraint(equalToConstant: 22),
+
+            editorDragHandle.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
+            editorDragHandle.trailingAnchor.constraint(equalTo: editorCloseBtn.leadingAnchor, constant: -6),
+            editorDragHandle.widthAnchor.constraint(equalToConstant: 22),
+            editorDragHandle.heightAnchor.constraint(equalToConstant: 22),
+            gripLabel.centerXAnchor.constraint(equalTo: editorDragHandle.centerXAnchor),
+            gripLabel.centerYAnchor.constraint(equalTo: editorDragHandle.centerYAnchor),
+
             lineNumberView.topAnchor.constraint(equalTo: rightPane.topAnchor),
             lineNumberView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
             lineNumberView.bottomAnchor.constraint(equalTo: findBar.topAnchor),
@@ -214,8 +249,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             findBar.bottomAnchor.constraint(equalTo: rightPane.bottomAnchor),
             findBarHeightConstraint,
 
-            openInBrowserBtn.topAnchor.constraint(equalTo: rightPane.topAnchor, constant: 10),
-            openInBrowserBtn.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -14),
+            openInBrowserBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
+            openInBrowserBtn.trailingAnchor.constraint(equalTo: editorDragHandle.leadingAnchor, constant: -8),
             openInBrowserBtn.heightAnchor.constraint(equalToConstant: 24)
         ])
 
@@ -229,9 +264,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         editorPreviewSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 0)
         editorPreviewSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 1)
 
-        // Right split: Editor/Preview Area + Integrated Terminal (Bottom, Right, or Left)
+        // Right split: Editor/Preview Area + Integrated Terminal(s) (Bottom, Right, Left, or Top)
         terminalView.onClose = { [weak self] in self?.toggleTerminal() }
         terminalView.onToggleDock = { [weak self] in self?.toggleTerminalDock() }
+        terminalView.onSplitPane = { [weak self] in self?.addSplitTerminalPane() }
+        terminalView.onDragMoved = { [weak self] event in
+            guard let self = self else { return }
+            self.updateDropPreview(for: event, pane: self.terminalView)
+        }
+        terminalView.onDragEnded = { [weak self] _ in
+            self?.commitDropPreview()
+        }
         terminalView.isHidden = true
 
         rightSplitView.isVertical = false
@@ -269,7 +312,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
         pathLabel.lineBreakMode = .byTruncatingHead
 
-        for btn in [previewBtn, sidebarSideBtn, editorBtn, terminalBtn, terminalDockBtn] {
+        for btn in [previewBtn, sidebarSideBtn, wrapBtn, editorBtn, terminalBtn, terminalDockBtn] {
             btn.isBordered = false
             btn.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
             btn.contentTintColor = NSColor(white: 0.78, alpha: 1.0)
@@ -279,6 +322,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
         previewBtn.action = #selector(previewButtonClicked)
         sidebarSideBtn.action = #selector(sidebarSideButtonClicked)
+        wrapBtn.action = #selector(wordWrapButtonClicked)
         editorBtn.action = #selector(editorButtonClicked)
         terminalBtn.action = #selector(terminalButtonClicked)
         terminalDockBtn.action = #selector(terminalDockButtonClicked)
@@ -318,8 +362,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             editorBtn.trailingAnchor.constraint(equalTo: terminalBtn.leadingAnchor, constant: -10),
             editorBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
-            sidebarSideBtn.trailingAnchor.constraint(equalTo: editorBtn.leadingAnchor, constant: -12),
+            sidebarSideBtn.trailingAnchor.constraint(equalTo: wrapBtn.leadingAnchor, constant: -12),
             sidebarSideBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+
+            wrapBtn.trailingAnchor.constraint(equalTo: editorBtn.leadingAnchor, constant: -12),
+            wrapBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
             previewBtn.trailingAnchor.constraint(equalTo: sidebarSideBtn.leadingAnchor, constant: -12),
             previewBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
@@ -327,6 +374,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         root.addSubview(splitView)
         root.addSubview(statusBar)
+
+        dropPreviewView.wantsLayer = true
+        dropPreviewView.layer?.backgroundColor = NSColor(hex: 0x61AFEF, alpha: 0.22).cgColor
+        dropPreviewView.layer?.borderColor = NSColor(hex: 0x61AFEF).cgColor
+        dropPreviewView.layer?.borderWidth = 2
+        dropPreviewView.layer?.cornerRadius = 6
+        dropPreviewView.isHidden = true
+        root.addSubview(dropPreviewView)
 
         NSLayoutConstraint.activate([
             splitView.topAnchor.constraint(equalTo: root.topAnchor),
@@ -501,10 +556,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
                 let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
                 terminalView.ensureStarted(in: dir)
             }
-            rightSplitView.adjustSubviews()
+            refreshRightSplitLayout()
             terminalView.focusTerminal()
         } else {
-            rightSplitView.adjustSubviews()
+            refreshRightSplitLayout()
             if !terminalView.isHidden {
                 positionTerminalHalf()
             }
@@ -526,7 +581,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             if !editorPreviewSplitView.isHidden {
                 positionTerminalHalf()
             } else {
-                rightSplitView.adjustSubviews()
+                refreshRightSplitLayout()
             }
             let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
             terminalView.ensureStarted(in: dir)
@@ -534,45 +589,224 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         } else {
             if editorPreviewSplitView.isHidden {
                 editorPreviewSplitView.isHidden = false
-                rightSplitView.adjustSubviews()
             }
+            refreshRightSplitLayout()
             window?.makeFirstResponder(textView)
         }
     }
 
     func toggleTerminalDock() {
+        let next: TerminalDockPosition
         switch terminalDockPosition {
-        case .bottom: terminalDockPosition = .right
-        case .right: terminalDockPosition = .left
-        case .left: terminalDockPosition = .bottom
+        case .bottom: next = .right
+        case .right: next = .left
+        case .left: next = .top
+        case .top: next = .bottom
         }
+        applyTerminalDock(next)
+    }
 
-        let isVertical = terminalDockPosition != .bottom
+    func addSplitTerminalPane() {
+        let pane = TerminalView()
+        pane.onClose = { [weak self, weak pane] in
+            guard let self = self, let pane = pane else { return }
+            pane.stopAllSessions()
+            self.rightSplitView.removeArrangedSubview(pane)
+            pane.removeFromSuperview()
+            self.extraTerminals.removeAll { $0 === pane }
+            self.redistributeRightSplit()
+        }
+        pane.onToggleDock = { [weak self] in self?.toggleTerminalDock() }
+        pane.onSplitPane = { [weak self] in self?.addSplitTerminalPane() }
+        pane.onDragMoved = { [weak self, weak pane] event in
+            guard let self = self, let pane = pane else { return }
+            self.updateDropPreview(for: event, pane: pane)
+        }
+        pane.onDragEnded = { [weak self] _ in
+            self?.commitDropPreview()
+        }
+        pane.updateDockTitle(positionLabel: terminalDockPosition.rawValue)
+        extraTerminals.append(pane)
+        rightSplitView.addArrangedSubview(pane)
+        rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: rightSplitView.arrangedSubviews.count - 1)
+        let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
+        pane.ensureStarted(in: dir)
+        redistributeRightSplit()
+        pane.focusTerminal()
+    }
+
+    private func redistributeRightSplit() {
+        refreshRightSplitLayout()
+        let visible = rightSplitView.arrangedSubviews.filter { !$0.isHidden }
+        guard visible.count > 1 else { return }
+        let total = rightSplitView.isVertical ? rightSplitView.bounds.width : rightSplitView.bounds.height
+        guard total > 0 else { return }
+        let step = floor(total / CGFloat(visible.count))
+        for i in 0..<(visible.count - 1) {
+            rightSplitView.setPosition(step * CGFloat(i + 1), ofDividerAt: i)
+        }
+        rightSplitView.layoutSubtreeIfNeeded()
+    }
+
+    private func applyTerminalDock(_ position: TerminalDockPosition) {
+        terminalDockPosition = position
+        let isVertical = (position == .left || position == .right)
         rightSplitView.isVertical = isVertical
 
-        let firstView: NSView = (terminalDockPosition == .left) ? terminalView : editorPreviewSplitView
-        let secondView: NSView = (terminalDockPosition == .left) ? editorPreviewSplitView : terminalView
-        if rightSplitView.arrangedSubviews.first !== firstView {
-            rightSplitView.removeArrangedSubview(firstView)
-            rightSplitView.removeArrangedSubview(secondView)
-            rightSplitView.addArrangedSubview(firstView)
-            rightSplitView.addArrangedSubview(secondView)
+        let terminalFirst = (position == .left || position == .top)
+        let allTerms: [NSView] = [terminalView] + extraTerminals
+        let ordered: [NSView] = terminalFirst
+            ? (allTerms + [editorPreviewSplitView])
+            : ([editorPreviewSplitView] + allTerms)
+
+        for v in rightSplitView.arrangedSubviews {
+            rightSplitView.removeArrangedSubview(v)
+        }
+        for (idx, v) in ordered.enumerated() {
+            rightSplitView.addArrangedSubview(v)
+            rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: idx)
         }
 
-        terminalView.updateDockTitle(isDockedRight: isVertical)
-        terminalDockBtn.title = "Term: \(terminalDockPosition.rawValue)"
-        if !terminalView.isHidden {
-            positionTerminalHalf()
+        terminalView.updateDockTitle(positionLabel: position.rawValue)
+        for t in extraTerminals { t.updateDockTitle(positionLabel: position.rawValue) }
+        terminalDockBtn.title = "Term: \(position.rawValue)"
+
+        if !terminalView.isHidden || !extraTerminals.isEmpty {
+            redistributeRightSplit()
             terminalView.focusTerminal()
+        } else {
+            refreshRightSplitLayout()
         }
     }
 
-    private func positionTerminalHalf() {
+    private func refreshRightSplitLayout() {
         rightSplitView.adjustSubviews()
-        let total = rightSplitView.isVertical ? rightSplitView.bounds.width : rightSplitView.bounds.height
-        if total > 0 {
-            rightSplitView.setPosition(floor(total * 0.5), ofDividerAt: 0)
+        rightSplitView.needsLayout = true
+        rightSplitView.layoutSubtreeIfNeeded()
+        rightSplitView.needsDisplay = true
+    }
+
+    private func positionTerminalHalf() {
+        redistributeRightSplit()
+    }
+
+    private func updateDropPreview(for event: NSEvent, pane: NSView) {
+        guard let root = window?.contentView else { return }
+        let ptInRight = rightSplitView.convert(event.locationInWindow, from: nil)
+        let b = rightSplitView.bounds
+        guard b.width > 0 && b.height > 0 else { return }
+
+        // rightSplitView is flipped (y = 0 is TOP, y = b.height is BOTTOM)
+        let nx = max(0, min(1, ptInRight.x / b.width))
+        let ny = max(0, min(1, ptInRight.y / b.height))
+
+        let distLeft = nx
+        let distRight = 1 - nx
+        let distTop = ny
+        let distBottom = 1 - ny
+        let minDist = min(distLeft, distRight, distTop, distBottom)
+
+        let hoveredRegion: TerminalDockPosition
+        if minDist == distLeft { hoveredRegion = .left }
+        else if minDist == distRight { hoveredRegion = .right }
+        else if minDist == distTop { hoveredRegion = .top }
+        else { hoveredRegion = .bottom }
+
+        let previewRectInRight: NSRect
+        switch hoveredRegion {
+        case .left:   previewRectInRight = NSRect(x: 0, y: 0, width: b.width * 0.5, height: b.height)
+        case .right:  previewRectInRight = NSRect(x: b.width * 0.5, y: 0, width: b.width * 0.5, height: b.height)
+        case .top:    previewRectInRight = NSRect(x: 0, y: 0, width: b.width, height: b.height * 0.5)
+        case .bottom: previewRectInRight = NSRect(x: 0, y: b.height * 0.5, width: b.width, height: b.height * 0.5)
         }
+
+        draggedPane = pane
+        pendingHoveredRegion = hoveredRegion
+        dropPreviewView.frame = root.convert(previewRectInRight, from: rightSplitView)
+        dropPreviewView.isHidden = false
+    }
+
+    private func commitDropPreview() {
+        dropPreviewView.isHidden = true
+        guard let region = pendingHoveredRegion, let pane = draggedPane else {
+            pendingHoveredRegion = nil
+            draggedPane = nil
+            return
+        }
+        pendingHoveredRegion = nil
+        draggedPane = nil
+
+        if terminalView.isHidden && pane === terminalView {
+            terminalView.isHidden = false
+            let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
+            terminalView.ensureStarted(in: dir)
+        }
+
+        let isVertical = (region == .left || region == .right)
+        rightSplitView.isVertical = isVertical
+
+        var arranged = rightSplitView.arrangedSubviews
+        arranged.removeAll { $0 === pane }
+        if region == .left || region == .top {
+            arranged.insert(pane, at: 0)
+        } else {
+            arranged.append(pane)
+        }
+
+        for v in rightSplitView.arrangedSubviews {
+            rightSplitView.removeArrangedSubview(v)
+        }
+        for (idx, v) in arranged.enumerated() {
+            rightSplitView.addArrangedSubview(v)
+            rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: idx)
+        }
+
+        // Keep terminalDockPosition label synced when primary terminal moves
+        if pane === terminalView {
+            terminalDockPosition = region
+        } else if pane === editorPreviewSplitView {
+            switch region {
+            case .left: terminalDockPosition = .right
+            case .right: terminalDockPosition = .left
+            case .top: terminalDockPosition = .bottom
+            case .bottom: terminalDockPosition = .top
+            }
+        }
+        terminalView.updateDockTitle(positionLabel: terminalDockPosition.rawValue)
+        for t in extraTerminals { t.updateDockTitle(positionLabel: terminalDockPosition.rawValue) }
+        terminalDockBtn.title = "Term: \(terminalDockPosition.rawValue)"
+
+        redistributeRightSplit()
+    }
+
+    @objc private func wordWrapButtonClicked() {
+        toggleWordWrap()
+    }
+
+    func toggleWordWrap() {
+        isWordWrapEnabled.toggle()
+        wrapBtn.title = isWordWrapEnabled ? "Wrap: On" : "Wrap: Off"
+        wrapBtn.contentTintColor = isWordWrapEnabled
+            ? NSColor(hex: 0x61AFEF)
+            : NSColor(white: 0.78, alpha: 1.0)
+
+        if isWordWrapEnabled {
+            let contentWidth = max(200, editorScrollView.contentSize.width)
+            textView.isHorizontallyResizable = false
+            textView.textContainer?.widthTracksTextView = true
+            textView.textContainer?.containerSize = NSSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude)
+            textView.frame.size.width = contentWidth
+            editorScrollView.hasHorizontalScroller = false
+        } else {
+            textView.isHorizontallyResizable = true
+            textView.textContainer?.widthTracksTextView = false
+            textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            editorScrollView.hasHorizontalScroller = true
+        }
+        if let tc = textView.textContainer {
+            textView.layoutManager?.ensureLayout(for: tc)
+        }
+        lineNumberView.refresh()
     }
 
     // MARK: - NSSplitViewDelegate

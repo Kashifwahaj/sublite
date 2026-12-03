@@ -95,6 +95,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "b")
         viewMenu.addItem(withTitle: "Toggle Terminal", action: #selector(toggleTerminal), keyEquivalent: "j")
+        let wrapItem = NSMenuItem(title: "Toggle Word Wrap", action: #selector(toggleWordWrap), keyEquivalent: "z")
+        wrapItem.keyEquivalentModifierMask = [.option]
+        viewMenu.addItem(wrapItem)
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn), keyEquivalent: "+")
         let zoomInEq = NSMenuItem(title: "Zoom In", action: #selector(zoomIn), keyEquivalent: "=")
@@ -126,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func findPrevious() { editorController?.stepMatch(delta: -1) }
     @objc private func toggleSidebar() { editorController?.toggleSidebar() }
     @objc private func toggleTerminal() { editorController?.toggleTerminal() }
+    @objc private func toggleWordWrap() { editorController?.toggleWordWrap() }
     @objc private func zoomIn() { editorController?.zoomIn() }
     @objc private func zoomOut() { editorController?.zoomOut() }
     @objc private func resetZoom() { editorController?.resetZoom() }
