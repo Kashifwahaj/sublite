@@ -53,11 +53,14 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
         headerLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
         headerLabel.textColor = Theme.gutterText
+        headerLabel.lineBreakMode = .byTruncatingTail
+        headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
 
         openBtn.bezelStyle = .rounded
         openBtn.controlSize = .mini
         openBtn.font = NSFont.systemFont(ofSize: 10)
+        openBtn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         openBtn.target = self
         openBtn.action = #selector(openFolderClicked)
         openBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -97,6 +100,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             header.heightAnchor.constraint(equalToConstant: 28),
 
             headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
+            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: openBtn.leadingAnchor, constant: -6),
             headerLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             openBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),

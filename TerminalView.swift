@@ -1,23 +1,173 @@
 import AppKit
 import Darwin
 
-private final class TerminalTextView: NSTextView {
+private struct TerminalCell {
+    var ch: Character = " "
+    var fg: NSColor = Theme.text
+    var bg: NSColor? = nil
+    var bold: Bool = false
+}
+
+private final class TerminalCanvasView: NSView {
+    private var cols: Int = 80
+    private var rows: Int = 24
+    private var screen: [[TerminalCell]] = []
+    private var scrollback: [[TerminalCell]] = []
+    private var savedMainScreen: [[TerminalCell]]?
+    private var savedMainCursor: (Int, Int) = (0, 0)
+    private var isAltScreen = false
+
+    private var cursorRow = 0
+    private var cursorCol = 0
+    private var savedCursor: (Int, Int) = (0, 0)
+    private var scrollTop = 0
+    private var scrollBottom = 23
+    private var cursorVisible = true
+    private var bracketedPaste = false
+    private var scrollOffset = 0 // 0 = bottom
+
+    private var currentFG: NSColor = Theme.text
+    private var currentBG: NSColor? = nil
+    private var currentBold = false
+    private var inverseVideo = false
+
+    // Selection (in visual row/col)
+    private var selStart: (row: Int, col: Int)?
+    private var selEnd: (row: Int, col: Int)?
+
+    private var escBuffer = ""
+    private var inEsc = false
+
+    let termFont = NSFont(name: "SF Mono", size: 12) ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    private lazy var boldFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .bold)
+    private lazy var cellWidth: CGFloat = max(6.5, ("M" as NSString).size(withAttributes: [.font: termFont]).width)
+    private lazy var cellHeight: CGFloat = max(14.0, ceil(termFont.ascender - termFont.descender + termFont.leading + 2))
+    private let padX: CGFloat = 8
+    private let padY: CGFloat = 6
+
     var onSendBytes: ((Data) -> Void)?
     var onClear: (() -> Void)?
     var onResizeGrid: ((UInt16, UInt16) -> Void)?
 
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        resetGrid(cols: 80, rows: 24)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    private func blankRow(width: Int) -> [TerminalCell] {
+        [TerminalCell](repeating: TerminalCell(), count: max(1, width))
+    }
+
+    private func resetGrid(cols newCols: Int, rows newRows: Int) {
+        cols = max(20, newCols)
+        rows = max(4, newRows)
+        screen = (0..<rows).map { _ in blankRow(width: cols) }
+        scrollTop = 0
+        scrollBottom = rows - 1
+        cursorRow = min(cursorRow, rows - 1)
+        cursorCol = min(cursorCol, cols - 1)
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        notifyGridSize()
+        guard newSize.width > 40 && newSize.height > 30 else { return }
+        let newCols = max(20, Int((newSize.width - padX * 2) / cellWidth))
+        let newRows = max(4, Int((newSize.height - padY * 2) / cellHeight))
+        if newCols != cols || newRows != rows {
+            resizeScreen(toCols: newCols, rows: newRows)
+            onResizeGrid?(UInt16(newCols), UInt16(newRows))
+        }
+    }
+
+    private func resizeScreen(toCols newCols: Int, rows newRows: Int) {
+        var newScreen = (0..<newRows).map { _ in blankRow(width: newCols) }
+        let copyRows = min(rows, newRows)
+        let copyCols = min(cols, newCols)
+        for r in 0..<copyRows {
+            for c in 0..<copyCols {
+                newScreen[r][c] = screen[r][c]
+            }
+        }
+        screen = newScreen
+        cols = newCols
+        rows = newRows
+        scrollTop = 0
+        scrollBottom = rows - 1
+        cursorRow = min(cursorRow, rows - 1)
+        cursorCol = min(cursorCol, cols - 1)
+        needsDisplay = true
     }
 
     func notifyGridSize() {
-        guard let font = self.font else { return }
-        let charWidth = max(6.0, ("M" as NSString).size(withAttributes: [.font: font]).width)
-        let lineHeight = max(12.0, ceil(font.ascender - font.descender + font.leading + 2))
-        let cols = UInt16(max(20, Int((bounds.width - 16) / charWidth)))
-        let rows = UInt16(max(4, Int((bounds.height - 12) / lineHeight)))
-        onResizeGrid?(cols, rows)
+        guard bounds.width > 40 && bounds.height > 30 else { return }
+        onResizeGrid?(UInt16(cols), UInt16(rows))
+    }
+
+    func clearAll() {
+        scrollback.removeAll()
+        screen = (0..<rows).map { _ in blankRow(width: cols) }
+        cursorRow = 0
+        cursorCol = 0
+        scrollOffset = 0
+        selStart = nil
+        selEnd = nil
+        needsDisplay = true
+    }
+
+    var currentText: String {
+        let allRows = (isAltScreen ? [] : scrollback) + screen
+        return allRows.map { row in
+            var s = String(row.map { $0.ch })
+            while s.last == " " { s.removeLast() }
+            return s
+        }.joined(separator: "\n")
+    }
+
+    // MARK: - Input & Scrolling
+    override func becomeFirstResponder() -> Bool {
+        needsDisplay = true
+        return super.becomeFirstResponder()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        needsDisplay = true
+        return super.resignFirstResponder()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard !isAltScreen else { return }
+        let delta = Int(event.scrollingDeltaY > 0 ? ceil(event.scrollingDeltaY / 3.0) : floor(event.scrollingDeltaY / 3.0))
+        if delta != 0 {
+            scrollOffset = max(0, min(scrollback.count, scrollOffset + delta))
+            needsDisplay = true
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let pt = convert(event.locationInWindow, from: nil)
+        let pos = cellAt(point: pt)
+        selStart = pos
+        selEnd = pos
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        selEnd = cellAt(point: pt)
+        needsDisplay = true
+    }
+
+    private func cellAt(point: NSPoint) -> (row: Int, col: Int) {
+        let c = max(0, min(cols - 1, Int((point.x - padX) / cellWidth)))
+        let r = max(0, min(rows - 1, Int((point.y - padY) / cellHeight)))
+        return (r, c)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -25,40 +175,44 @@ private final class TerminalTextView: NSTextView {
 
         if flags.contains(.command) {
             if let chars = event.charactersIgnoringModifiers?.lowercased() {
-                if chars == "c" { copy(nil); return }
+                if chars == "c" { copySelection(); return }
                 if chars == "v" { pasteToPTY(); return }
-                if chars == "k" { onClear?(); return }
+                if chars == "k" { clearAll(); onClear?(); return }
             }
             super.keyDown(with: event)
             return
         }
 
+        scrollOffset = 0
+        selStart = nil
+        selEnd = nil
+
         if flags.contains(.control), let chars = event.charactersIgnoringModifiers?.lowercased(),
            let scalar = chars.unicodeScalars.first {
             let v = scalar.value
-            if v >= 97 && v <= 122 { // a-z -> 1..26
+            if v >= 97 && v <= 122 {
                 sendByte(UInt8(v - 96))
                 return
             }
-            if v == 91 { sendByte(0x1B); return } // Ctrl+[
-            if v == 92 { sendByte(0x1C); return } // Ctrl+\
-            if v == 93 { sendByte(0x1D); return } // Ctrl+]
+            if v == 91 { sendByte(0x1B); return }
+            if v == 92 { sendByte(0x1C); return }
+            if v == 93 { sendByte(0x1D); return }
         }
 
         switch event.keyCode {
-        case 36, 76: sendString("\r"); return      // Return / Enter
-        case 51: sendByte(0x7F); return            // Backspace
-        case 117: sendString("\u{1B}[3~"); return  // Forward Delete
-        case 48: sendString("\t"); return          // Tab
-        case 53: sendByte(0x1B); return            // Escape
-        case 126: sendString("\u{1B}[A"); return   // Up
-        case 125: sendString("\u{1B}[B"); return   // Down
-        case 124: sendString("\u{1B}[C"); return   // Right
-        case 123: sendString("\u{1B}[D"); return   // Left
-        case 115: sendString("\u{1B}[H"); return   // Home
-        case 119: sendString("\u{1B}[F"); return   // End
-        case 116: sendString("\u{1B}[5~"); return  // PageUp
-        case 121: sendString("\u{1B}[6~"); return  // PageDown
+        case 36, 76: sendString("\r"); return
+        case 51: sendByte(0x7F); return
+        case 117: sendString("\u{1B}[3~"); return
+        case 48: sendString("\t"); return
+        case 53: sendByte(0x1B); return
+        case 126: sendString("\u{1B}[A"); return
+        case 125: sendString("\u{1B}[B"); return
+        case 124: sendString("\u{1B}[C"); return
+        case 123: sendString("\u{1B}[D"); return
+        case 115: sendString("\u{1B}[H"); return
+        case 119: sendString("\u{1B}[F"); return
+        case 116: sendString("\u{1B}[5~"); return
+        case 121: sendString("\u{1B}[6~"); return
         default: break
         }
 
@@ -67,12 +221,35 @@ private final class TerminalTextView: NSTextView {
         }
     }
 
-    override func paste(_ sender: Any?) {
-        pasteToPTY()
+    private func copySelection() {
+        guard let a = selStart, let b = selEnd else { return }
+        let start = (a.row < b.row || (a.row == b.row && a.col <= b.col)) ? a : b
+        let end = (start.row == a.row && start.col == a.col) ? b : a
+        var lines: [String] = []
+        for r in start.row...end.row {
+            guard let rowCells = visibleRow(r) else { continue }
+            let c0 = (r == start.row) ? start.col : 0
+            let c1 = (r == end.row) ? end.col : cols - 1
+            if c0 <= c1 {
+                var line = String(rowCells[c0...min(c1, rowCells.count - 1)].map { $0.ch })
+                if r != end.row {
+                    while line.last == " " { line.removeLast() }
+                }
+                lines.append(line)
+            }
+        }
+        let text = lines.joined(separator: "\n")
+        if !text.isEmpty {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
     }
 
     private func pasteToPTY() {
-        if let str = NSPasteboard.general.string(forType: .string), !str.isEmpty {
+        guard let str = NSPasteboard.general.string(forType: .string), !str.isEmpty else { return }
+        if bracketedPaste {
+            sendString("\u{1B}[200~" + str + "\u{1B}[201~")
+        } else {
             sendString(str)
         }
     }
@@ -86,30 +263,447 @@ private final class TerminalTextView: NSTextView {
             onSendBytes?(data)
         }
     }
+
+    // MARK: - VT100 / ANSI Stream Processor
+    func feed(_ text: String) {
+        for sc in text.unicodeScalars {
+            if inEsc {
+                escBuffer.unicodeScalars.append(sc)
+                if processEscBuffer() {
+                    inEsc = false
+                    escBuffer = ""
+                }
+                continue
+            }
+
+            switch sc.value {
+            case 0x1B: // ESC
+                inEsc = true
+                escBuffer = ""
+            case 0x0D: // CR
+                cursorCol = 0
+            case 0x0A, 0x0B, 0x0C: // LF / VT / FF
+                lineFeed()
+            case 0x08: // BS
+                if cursorCol > 0 { cursorCol -= 1 }
+            case 0x09: // TAB
+                cursorCol = min(cols - 1, ((cursorCol / 8) + 1) * 8)
+            case 0x07: // BEL
+                break
+            default:
+                if sc.value >= 0x20 {
+                    putChar(Character(sc))
+                }
+            }
+        }
+        needsDisplay = true
+    }
+
+    private func putChar(_ ch: Character) {
+        if cursorCol >= cols {
+            cursorCol = 0
+            lineFeed()
+        }
+        let fg = inverseVideo ? (currentBG ?? Theme.sidebarBg) : currentFG
+        let bg = inverseVideo ? currentFG : currentBG
+        screen[cursorRow][cursorCol] = TerminalCell(ch: ch, fg: fg, bg: bg, bold: currentBold)
+        cursorCol += 1
+    }
+
+    private func lineFeed() {
+        if cursorRow == scrollBottom {
+            scrollUp(top: scrollTop, bottom: scrollBottom, count: 1)
+        } else if cursorRow < rows - 1 {
+            cursorRow += 1
+        }
+    }
+
+    private func scrollUp(top: Int, bottom: Int, count: Int) {
+        let n = min(count, bottom - top + 1)
+        guard n > 0 else { return }
+        if !isAltScreen && top == 0 {
+            for i in 0..<n {
+                scrollback.append(screen[i])
+            }
+            if scrollback.count > 2000 {
+                scrollback.removeFirst(scrollback.count - 2000)
+            }
+        }
+        for r in top..<(bottom - n + 1) {
+            screen[r] = screen[r + n]
+        }
+        for r in (bottom - n + 1)...bottom {
+            screen[r] = blankRow(width: cols)
+        }
+    }
+
+    private func scrollDown(top: Int, bottom: Int, count: Int) {
+        let n = min(count, bottom - top + 1)
+        guard n > 0 else { return }
+        for r in stride(from: bottom, through: top + n, by: -1) {
+            screen[r] = screen[r - n]
+        }
+        for r in top..<(top + n) {
+            screen[r] = blankRow(width: cols)
+        }
+    }
+
+    /// Returns true when the escape sequence is complete (or aborted).
+    private func processEscBuffer() -> Bool {
+        guard let first = escBuffer.unicodeScalars.first else { return false }
+
+        if first == "[" { // CSI
+            guard escBuffer.unicodeScalars.count >= 2,
+                  let last = escBuffer.unicodeScalars.last else { return false }
+            if last.value >= 0x40 && last.value <= 0x7E {
+                let start = escBuffer.index(after: escBuffer.startIndex)
+                let end = escBuffer.index(before: escBuffer.endIndex)
+                let params = String(escBuffer[start..<end])
+                handleCSI(params: params, cmd: Character(last))
+                return true
+            }
+            return escBuffer.count > 64
+        }
+
+        if first == "]" { // OSC: terminated by BEL (\x07) or ST (\x1B\\)
+            if escBuffer.unicodeScalars.last?.value == 0x07 || escBuffer.hasSuffix("\u{1B}\\") {
+                return true
+            }
+            return escBuffer.count > 512
+        }
+
+        if first == "(" || first == ")" || first == "#" {
+            return escBuffer.unicodeScalars.count >= 2
+        }
+
+        // Single-character ESC sequences
+        switch first {
+        case "7": savedCursor = (cursorRow, cursorCol)
+        case "8": (cursorRow, cursorCol) = (min(rows - 1, savedCursor.0), min(cols - 1, savedCursor.1))
+        case "M":
+            if cursorRow == scrollTop {
+                scrollDown(top: scrollTop, bottom: scrollBottom, count: 1)
+            } else if cursorRow > 0 {
+                cursorRow -= 1
+            }
+        case "D": lineFeed()
+        case "E": cursorCol = 0; lineFeed()
+        case "c":
+            resetGrid(cols: cols, rows: rows)
+            currentFG = Theme.text
+            currentBG = nil
+            currentBold = false
+            inverseVideo = false
+        default: break
+        }
+        return true
+    }
+
+    private func handleCSI(params: String, cmd: Character) {
+        if params.hasPrefix("?") {
+            let modes = params.dropFirst().split(separator: ";").compactMap { Int($0) }
+            for m in modes {
+                switch m {
+                case 25: cursorVisible = (cmd == "h")
+                case 2004: bracketedPaste = (cmd == "h")
+                case 47, 1047, 1049:
+                    if cmd == "h" && !isAltScreen {
+                        savedMainScreen = screen
+                        savedMainCursor = (cursorRow, cursorCol)
+                        isAltScreen = true
+                        scrollOffset = 0
+                        screen = (0..<rows).map { _ in blankRow(width: cols) }
+                        cursorRow = 0
+                        cursorCol = 0
+                    } else if cmd == "l" && isAltScreen {
+                        isAltScreen = false
+                        if let saved = savedMainScreen {
+                            screen = saved
+                            savedMainScreen = nil
+                            if screen.count != rows || screen.first?.count != cols {
+                                resizeScreen(toCols: cols, rows: rows)
+                            }
+                        }
+                        cursorRow = min(rows - 1, savedMainCursor.0)
+                        cursorCol = min(cols - 1, savedMainCursor.1)
+                        scrollOffset = 0
+                    }
+                default: break
+                }
+            }
+            return
+        }
+
+        let parts = params.split(separator: ";", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
+        let p0 = parts.first ?? 0
+
+        switch cmd {
+        case "m":
+            applySGR(params)
+        case "H", "f":
+            let r = max(1, parts.count >= 1 && parts[0] > 0 ? parts[0] : 1)
+            let c = max(1, parts.count >= 2 && parts[1] > 0 ? parts[1] : 1)
+            cursorRow = min(rows - 1, r - 1)
+            cursorCol = min(cols - 1, c - 1)
+        case "A": cursorRow = max(scrollTop, cursorRow - max(1, p0))
+        case "B": cursorRow = min(scrollBottom, cursorRow + max(1, p0))
+        case "C": cursorCol = min(cols - 1, cursorCol + max(1, p0))
+        case "D": cursorCol = max(0, cursorCol - max(1, p0))
+        case "E": cursorCol = 0; cursorRow = min(scrollBottom, cursorRow + max(1, p0))
+        case "F": cursorCol = 0; cursorRow = max(scrollTop, cursorRow - max(1, p0))
+        case "G": cursorCol = min(cols - 1, max(0, max(1, p0) - 1))
+        case "d": cursorRow = min(rows - 1, max(0, max(1, p0) - 1))
+        case "J":
+            if p0 == 0 {
+                for c in cursorCol..<cols { screen[cursorRow][c] = TerminalCell() }
+                if cursorRow + 1 < rows {
+                    for r in (cursorRow + 1)..<rows { screen[r] = blankRow(width: cols) }
+                }
+            } else if p0 == 1 {
+                for r in 0..<cursorRow { screen[r] = blankRow(width: cols) }
+                for c in 0...cursorCol { screen[cursorRow][c] = TerminalCell() }
+            } else if p0 == 2 || p0 == 3 {
+                screen = (0..<rows).map { _ in blankRow(width: cols) }
+                if p0 == 3 { scrollback.removeAll() }
+            }
+        case "K":
+            if p0 == 0 {
+                for c in cursorCol..<cols { screen[cursorRow][c] = TerminalCell() }
+            } else if p0 == 1 {
+                for c in 0...cursorCol { screen[cursorRow][c] = TerminalCell() }
+            } else if p0 == 2 {
+                screen[cursorRow] = blankRow(width: cols)
+            }
+        case "L":
+            let n = max(1, p0)
+            if cursorRow >= scrollTop && cursorRow <= scrollBottom {
+                scrollDown(top: cursorRow, bottom: scrollBottom, count: n)
+            }
+        case "M":
+            let n = max(1, p0)
+            if cursorRow >= scrollTop && cursorRow <= scrollBottom {
+                scrollUp(top: cursorRow, bottom: scrollBottom, count: n)
+            }
+        case "P":
+            let n = min(cols - cursorCol, max(1, p0))
+            screen[cursorRow].removeSubrange(cursorCol..<(cursorCol + n))
+            screen[cursorRow].append(contentsOf: [TerminalCell](repeating: TerminalCell(), count: n))
+        case "@":
+            let n = min(cols - cursorCol, max(1, p0))
+            screen[cursorRow].insert(contentsOf: [TerminalCell](repeating: TerminalCell(), count: n), at: cursorCol)
+            screen[cursorRow].removeLast(n)
+        case "X":
+            let n = min(cols - cursorCol, max(1, p0))
+            for c in cursorCol..<(cursorCol + n) { screen[cursorRow][c] = TerminalCell() }
+        case "r":
+            let top = max(1, parts.count >= 1 && parts[0] > 0 ? parts[0] : 1) - 1
+            let bot = min(rows, parts.count >= 2 && parts[1] > 0 ? parts[1] : rows) - 1
+            if top < bot {
+                scrollTop = top
+                scrollBottom = bot
+            } else {
+                scrollTop = 0
+                scrollBottom = rows - 1
+            }
+            cursorRow = 0
+            cursorCol = 0
+        case "S": scrollUp(top: scrollTop, bottom: scrollBottom, count: max(1, p0))
+        case "T": scrollDown(top: scrollTop, bottom: scrollBottom, count: max(1, p0))
+        case "s": savedCursor = (cursorRow, cursorCol)
+        case "u": (cursorRow, cursorCol) = (min(rows - 1, savedCursor.0), min(cols - 1, savedCursor.1))
+        default: break
+        }
+    }
+
+    private func applySGR(_ params: String) {
+        if params.isEmpty {
+            currentFG = Theme.text
+            currentBG = nil
+            currentBold = false
+            inverseVideo = false
+            return
+        }
+        let codes = params.split(separator: ";").compactMap { Int($0) }
+        var idx = 0
+        while idx < codes.count {
+            let code = codes[idx]
+            switch code {
+            case 0:
+                currentFG = Theme.text
+                currentBG = nil
+                currentBold = false
+                inverseVideo = false
+            case 1: currentBold = true
+            case 7: inverseVideo = true
+            case 22: currentBold = false
+            case 27: inverseVideo = false
+            case 30...37: currentFG = TerminalView.ansi16[code - 30]
+            case 39: currentFG = Theme.text
+            case 40...47: currentBG = TerminalView.ansi16[code - 40]
+            case 49: currentBG = nil
+            case 90...97: currentFG = TerminalView.ansi16[code - 90 + 8]
+            case 100...107: currentBG = TerminalView.ansi16[code - 100 + 8]
+            case 38, 48:
+                let isFG = (code == 38)
+                if idx + 2 < codes.count && codes[idx + 1] == 5 {
+                    let c = color256(codes[idx + 2])
+                    if isFG { currentFG = c } else { currentBG = c }
+                    idx += 2
+                } else if idx + 4 < codes.count && codes[idx + 1] == 2 {
+                    let c = NSColor(
+                        srgbRed: CGFloat(codes[idx + 2]) / 255.0,
+                        green: CGFloat(codes[idx + 3]) / 255.0,
+                        blue: CGFloat(codes[idx + 4]) / 255.0,
+                        alpha: 1.0
+                    )
+                    if isFG { currentFG = c } else { currentBG = c }
+                    idx += 4
+                }
+            default: break
+            }
+            idx += 1
+        }
+    }
+
+    private func color256(_ n: Int) -> NSColor {
+        if n < 16 { return TerminalView.ansi16[max(0, n)] }
+        if n >= 232 {
+            let g = CGFloat(8 + (n - 232) * 10) / 255.0
+            return NSColor(srgbRed: g, green: g, blue: g, alpha: 1.0)
+        }
+        let v = n - 16
+        return NSColor(
+            srgbRed: CGFloat((v / 36) * 51) / 255.0,
+            green: CGFloat(((v / 6) % 6) * 51) / 255.0,
+            blue: CGFloat((v % 6) * 51) / 255.0,
+            alpha: 1.0
+        )
+    }
+
+    private func visibleRow(_ r: Int) -> [TerminalCell]? {
+        if isAltScreen || scrollOffset == 0 {
+            return r < screen.count ? screen[r] : nil
+        }
+        let sbStart = max(0, scrollback.count - scrollOffset)
+        let idx = sbStart + r
+        if idx < scrollback.count {
+            return scrollback[idx]
+        }
+        let sIdx = idx - scrollback.count
+        return sIdx < screen.count ? screen[sIdx] : nil
+    }
+
+    // MARK: - Drawing
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.sidebarBg.setFill()
+        dirtyRect.fill()
+
+        let firstRow = max(0, Int(floor((dirtyRect.minY - padY) / cellHeight)))
+        let lastRow = min(rows - 1, Int(ceil((dirtyRect.maxY - padY) / cellHeight)))
+        guard firstRow <= lastRow else { return }
+
+        let hasSelection = selStart != nil && selEnd != nil
+        let sA = selStart ?? (0, 0)
+        let sB = selEnd ?? (0, 0)
+        let normStart = (sA.row < sB.row || (sA.row == sB.row && sA.col <= sB.col)) ? sA : sB
+        let normEnd = (normStart.row == sA.row && normStart.col == sA.col) ? sB : sA
+
+        for r in firstRow...lastRow {
+            guard let rowCells = visibleRow(r) else { continue }
+            let y = padY + CGFloat(r) * cellHeight
+
+            // Draw backgrounds & selection
+            for c in 0..<min(cols, rowCells.count) {
+                let x = padX + CGFloat(c) * cellWidth
+                let isSelected = hasSelection && (
+                    (r > normStart.row && r < normEnd.row) ||
+                    (r == normStart.row && r == normEnd.row && c >= normStart.col && c <= normEnd.col) ||
+                    (r == normStart.row && r < normEnd.row && c >= normStart.col) ||
+                    (r == normEnd.row && r > normStart.row && c <= normEnd.col)
+                )
+                if isSelected {
+                    Theme.selection.setFill()
+                    NSRect(x: x, y: y, width: cellWidth, height: cellHeight).fill()
+                } else if let bg = rowCells[c].bg {
+                    bg.setFill()
+                    NSRect(x: x, y: y, width: cellWidth, height: cellHeight).fill()
+                }
+            }
+
+            // Batch consecutive characters with identical foreground/bold style
+            var c = 0
+            let limit = min(cols, rowCells.count)
+            while c < limit {
+                let cell = rowCells[c]
+                if cell.ch == " " {
+                    c += 1
+                    continue
+                }
+                let runStart = c
+                var run = String(cell.ch)
+                c += 1
+                while c < limit {
+                    let next = rowCells[c]
+                    if next.fg == cell.fg && next.bold == cell.bold && next.ch != " " {
+                        run.append(next.ch)
+                        c += 1
+                    } else {
+                        break
+                    }
+                }
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: cell.bold ? boldFont : termFont,
+                    .foregroundColor: cell.fg
+                ]
+                (run as NSString).draw(at: NSPoint(x: padX + CGFloat(runStart) * cellWidth, y: y), withAttributes: attrs)
+            }
+        }
+
+        // Draw cursor
+        if cursorVisible && scrollOffset == 0 && cursorRow >= 0 && cursorRow < rows && cursorCol >= 0 && cursorCol < cols {
+            let cx = padX + CGFloat(cursorCol) * cellWidth
+            let cy = padY + CGFloat(cursorRow) * cellHeight
+            let cursorRect = NSRect(x: cx, y: cy, width: cellWidth, height: cellHeight)
+            if window?.firstResponder === self {
+                NSColor(hex: 0x528BFF, alpha: 0.75).setFill()
+                cursorRect.fill()
+                if cursorCol < screen[cursorRow].count {
+                    let ch = screen[cursorRow][cursorCol].ch
+                    if ch != " " {
+                        (String(ch) as NSString).draw(
+                            at: NSPoint(x: cx, y: cy),
+                            withAttributes: [.font: termFont, .foregroundColor: NSColor.white]
+                        )
+                    }
+                }
+            } else {
+                NSColor(hex: 0x528BFF, alpha: 0.75).setStroke()
+                NSBezierPath(rect: cursorRect.insetBy(dx: 0.5, dy: 0.5)).stroke()
+            }
+        }
+    }
 }
 
 final class TerminalView: NSView {
-    private let scrollView = NSScrollView()
-    private let textView = TerminalTextView(usingTextLayoutManager: false)
+    private let canvas = TerminalCanvasView()
     private let titleLabel = NSTextField(labelWithString: "TERMINAL  (zsh)")
+    private let dockBtn = NSButton(title: "Dock Right", target: nil, action: nil)
 
-    private let termFont = NSFont(name: "SF Mono", size: 12) ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private var masterFD: Int32 = -1
     private var childPID: pid_t = 0
     private var readSource: DispatchSourceRead?
     private let ioQueue = DispatchQueue(label: "sublite.terminal.io")
     private var pendingUTF8 = Data()
 
-    // Terminal state
-    private var currentFG: NSColor = Theme.text
-    private var currentBold = false
-    private var cursorOffset: Int = 0 // UTF-16 offset in textStorage
     private var workingDirectory: URL?
     private var isStarted = false
 
     var onClose: (() -> Void)?
+    var onToggleDock: (() -> Void)?
 
-    private static let ansi16: [NSColor] = [
+    var terminalText: String { canvas.currentText }
+
+    static let ansi16: [NSColor] = [
         NSColor(hex: 0x282C34), // 0 Black
         NSColor(hex: 0xE06C75), // 1 Red
         NSColor(hex: 0x98C379), // 2 Green
@@ -149,41 +743,34 @@ final class TerminalView: NSView {
 
         titleLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
         titleLabel.textColor = Theme.gutterText
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        dockBtn.bezelStyle = .rounded
+        dockBtn.controlSize = .mini
+        dockBtn.font = NSFont.systemFont(ofSize: 10)
+        dockBtn.target = self
+        dockBtn.action = #selector(dockClicked)
+        dockBtn.translatesAutoresizingMaskIntoConstraints = false
 
         let clearBtn = makeHeaderButton("Clear", action: #selector(clearClicked))
         let restartBtn = makeHeaderButton("Restart", action: #selector(restartClicked))
         let closeBtn = makeHeaderButton("✕", action: #selector(closeClicked))
 
         header.addSubview(titleLabel)
+        header.addSubview(dockBtn)
         header.addSubview(clearBtn)
         header.addSubview(restartBtn)
         header.addSubview(closeBtn)
 
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.isRichText = false
-        textView.backgroundColor = Theme.sidebarBg
-        textView.textColor = Theme.text
-        textView.font = termFont
-        textView.textContainerInset = NSSize(width: 8, height: 6)
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.textContainer?.widthTracksTextView = true
-        textView.onSendBytes = { [weak self] data in self?.writeToPTY(data) }
-        textView.onClear = { [weak self] in self?.clearScreen() }
-        textView.onResizeGrid = { [weak self] cols, rows in self?.resizePTY(cols: cols, rows: rows) }
-
-        scrollView.documentView = textView
-        scrollView.hasVerticalScroller = true
-        scrollView.drawsBackground = true
-        scrollView.backgroundColor = Theme.sidebarBg
-        scrollView.borderType = .noBorder
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        canvas.translatesAutoresizingMaskIntoConstraints = false
+        canvas.onSendBytes = { [weak self] data in self?.writeToPTY(data) }
+        canvas.onClear = { [weak self] in self?.writeToPTY(Data([0x0C])) }
+        canvas.onResizeGrid = { [weak self] cols, rows in self?.resizePTY(cols: cols, rows: rows) }
 
         addSubview(header)
-        addSubview(scrollView)
+        addSubview(canvas)
 
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor),
@@ -193,6 +780,7 @@ final class TerminalView: NSView {
 
             titleLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
             titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: dockBtn.leadingAnchor, constant: -8),
 
             closeBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
             closeBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
@@ -203,10 +791,13 @@ final class TerminalView: NSView {
             clearBtn.trailingAnchor.constraint(equalTo: restartBtn.leadingAnchor, constant: -6),
             clearBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: header.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor)
+            dockBtn.trailingAnchor.constraint(equalTo: clearBtn.leadingAnchor, constant: -6),
+            dockBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            canvas.topAnchor.constraint(equalTo: header.bottomAnchor),
+            canvas.leadingAnchor.constraint(equalTo: leadingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: trailingAnchor),
+            canvas.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
     }
 
@@ -219,8 +810,12 @@ final class TerminalView: NSView {
         return btn
     }
 
+    func updateDockTitle(isDockedRight: Bool) {
+        dockBtn.title = isDockedRight ? "Dock Bottom" : "Dock Right"
+    }
+
     func focusTerminal() {
-        window?.makeFirstResponder(textView)
+        window?.makeFirstResponder(canvas)
     }
 
     func ensureStarted(in directory: URL?) {
@@ -245,7 +840,7 @@ final class TerminalView: NSView {
 
     func startSession() {
         stopSession()
-        clearScreen()
+        canvas.clearAll()
         isStarted = true
 
         var ws = winsize(ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0)
@@ -253,7 +848,7 @@ final class TerminalView: NSView {
         let pid = forkpty(&fd, nil, nil, &ws)
 
         if pid < 0 {
-            appendOutput("Failed to start terminal PTY.\n")
+            canvas.feed("Failed to start terminal PTY.\r\n")
             isStarted = false
             return
         }
@@ -296,7 +891,7 @@ final class TerminalView: NSView {
         }
         readSource = source
         source.resume()
-        textView.notifyGridSize()
+        canvas.notifyGridSize()
     }
 
     func stopSession() {
@@ -313,6 +908,12 @@ final class TerminalView: NSView {
             masterFD = -1
         }
         isStarted = false
+    }
+
+    func sendInput(_ str: String) {
+        if let data = str.data(using: .utf8) {
+            writeToPTY(data)
+        }
     }
 
     private func writeToPTY(_ data: Data) {
@@ -348,17 +949,16 @@ final class TerminalView: NSView {
         let n = Darwin.read(masterFD, &buf, buf.count)
         if n > 0 {
             pendingUTF8.append(contentsOf: buf[0..<n])
-            // Decode valid UTF-8 prefix, keeping incomplete trailing bytes for next read
             let (decoded, remainder) = decodeUTF8Prefix(pendingUTF8)
             pendingUTF8 = remainder
             if !decoded.isEmpty {
                 DispatchQueue.main.async { [weak self] in
-                    self?.appendOutput(decoded)
+                    self?.canvas.feed(decoded)
                 }
             }
         } else if n == 0 {
             DispatchQueue.main.async { [weak self] in
-                self?.appendOutput("\n[Process exited]\n")
+                self?.canvas.feed("\r\n[Process exited]\r\n")
                 self?.isStarted = false
             }
         }
@@ -368,7 +968,6 @@ final class TerminalView: NSView {
         if let str = String(data: data, encoding: .utf8) {
             return (str, Data())
         }
-        // Trim up to 3 trailing bytes in case a multi-byte UTF-8 sequence was split
         for trim in 1...min(3, data.count) {
             let prefix = data.prefix(data.count - trim)
             if let str = String(data: prefix, encoding: .utf8) {
@@ -378,271 +977,13 @@ final class TerminalView: NSView {
         return (String(decoding: data, as: UTF8.self), Data())
     }
 
-    // MARK: - Minimal ANSI/VT100 Parser
-    private func appendOutput(_ text: String) {
-        guard let storage = textView.textStorage else { return }
-        storage.beginEditing()
-
-        var i = text.startIndex
-        var plainStart = i
-
-        func flushPlain(upTo end: String.Index) {
-            guard plainStart < end else { return }
-            insertText(String(text[plainStart..<end]), into: storage)
-        }
-
-        while i < text.endIndex {
-            let ch = text[i]
-            if ch == "\u{1B}" {
-                flushPlain(upTo: i)
-                let next = text.index(after: i)
-                if next < text.endIndex {
-                    let kind = text[next]
-                    if kind == "[" { // CSI
-                        var j = text.index(after: next)
-                        while j < text.endIndex {
-                            let c = text[j].asciiValue ?? 0
-                            if c >= 0x40 && c <= 0x7E {
-                                let params = String(text[text.index(after: next)..<j])
-                                handleCSI(params: params, command: text[j], storage: storage)
-                                i = text.index(after: j)
-                                plainStart = i
-                                break
-                            }
-                            j = text.index(after: j)
-                        }
-                        if j == text.endIndex {
-                            i = j
-                            plainStart = i
-                        }
-                        continue
-                    } else if kind == "]" { // OSC (window title etc.) -> skip until BEL or ST
-                        var j = text.index(after: next)
-                        while j < text.endIndex {
-                            if text[j] == "\u{07}" {
-                                j = text.index(after: j)
-                                break
-                            }
-                            if text[j] == "\u{1B}" {
-                                let st = text.index(after: j)
-                                if st < text.endIndex && text[st] == "\\" {
-                                    j = text.index(after: st)
-                                    break
-                                }
-                            }
-                            j = text.index(after: j)
-                        }
-                        i = j
-                        plainStart = i
-                        continue
-                    } else if kind == "(" || kind == ")" { // Charset designation
-                        let after = text.index(after: next)
-                        i = after < text.endIndex ? text.index(after: after) : after
-                        plainStart = i
-                        continue
-                    }
-                }
-                i = next < text.endIndex ? text.index(after: next) : next
-                plainStart = i
-            } else if ch == "\r" {
-                flushPlain(upTo: i)
-                let next = text.index(after: i)
-                if next < text.endIndex && text[next] == "\n" {
-                    insertText("\n", into: storage)
-                    i = text.index(after: next)
-                } else {
-                    moveCursorToLineStart(in: storage)
-                    i = next
-                }
-                plainStart = i
-            } else if ch == "\u{08}" { // Backspace
-                flushPlain(upTo: i)
-                let lineStart = currentLineStart(in: storage)
-                if cursorOffset > lineStart {
-                    cursorOffset -= 1
-                }
-                i = text.index(after: i)
-                plainStart = i
-            } else if ch == "\u{07}" { // Bell
-                flushPlain(upTo: i)
-                i = text.index(after: i)
-                plainStart = i
-            } else {
-                i = text.index(after: i)
-            }
-        }
-
-        flushPlain(upTo: text.endIndex)
-
-        // Bound scrollback memory (~250K chars)
-        let maxChars = 250_000
-        if storage.length > maxChars {
-            let trimCount = storage.length - 200_000
-            storage.deleteCharacters(in: NSRange(location: 0, length: trimCount))
-            cursorOffset = max(0, cursorOffset - trimCount)
-        }
-
-        storage.endEditing()
-        textView.scrollToEndOfDocument(nil)
-    }
-
-    private func currentAttrs() -> [NSAttributedString.Key: Any] {
-        let font = currentBold
-            ? NSFont.monospacedSystemFont(ofSize: termFont.pointSize, weight: .bold)
-            : termFont
-        return [
-            .foregroundColor: currentFG,
-            .font: font
-        ]
-    }
-
-    private func insertText(_ str: String, into storage: NSTextStorage) {
-        guard !str.isEmpty else { return }
-        let attrStr = NSAttributedString(string: str, attributes: currentAttrs())
-        let nsLen = attrStr.length
-
-        if cursorOffset >= storage.length {
-            storage.append(attrStr)
-            cursorOffset = storage.length
-            return
-        }
-
-        // Overwrite characters on current line up to '\n', then insert remainder
-        let nsText = storage.string as NSString
-        var lineEnd = cursorOffset
-        while lineEnd < nsText.length && nsText.character(at: lineEnd) != 0x0A {
-            lineEnd += 1
-        }
-
-        if !str.contains("\n") && cursorOffset < lineEnd {
-            let overwriteLen = min(nsLen, lineEnd - cursorOffset)
-            storage.replaceCharacters(in: NSRange(location: cursorOffset, length: overwriteLen), with: attrStr)
-            cursorOffset += nsLen
-        } else {
-            storage.insert(attrStr, at: cursorOffset)
-            cursorOffset += nsLen
-        }
-    }
-
-    private func currentLineStart(in storage: NSTextStorage) -> Int {
-        let nsText = storage.string as NSString
-        var pos = min(cursorOffset, nsText.length)
-        while pos > 0 && nsText.character(at: pos - 1) != 0x0A {
-            pos -= 1
-        }
-        return pos
-    }
-
-    private func moveCursorToLineStart(in storage: NSTextStorage) {
-        cursorOffset = currentLineStart(in: storage)
-    }
-
-    private func handleCSI(params: String, command: Character, storage: NSTextStorage) {
-        switch command {
-        case "m":
-            applySGR(params)
-        case "K":
-            let mode = Int(params) ?? 0
-            let nsText = storage.string as NSString
-            let lineStart = currentLineStart(in: storage)
-            var lineEnd = cursorOffset
-            while lineEnd < nsText.length && nsText.character(at: lineEnd) != 0x0A {
-                lineEnd += 1
-            }
-            if mode == 0 && cursorOffset < lineEnd {
-                storage.deleteCharacters(in: NSRange(location: cursorOffset, length: lineEnd - cursorOffset))
-            } else if mode == 1 && cursorOffset > lineStart {
-                let len = cursorOffset - lineStart
-                storage.replaceCharacters(in: NSRange(location: lineStart, length: len), with: String(repeating: " ", count: len))
-            } else if mode == 2 && lineEnd > lineStart {
-                storage.deleteCharacters(in: NSRange(location: lineStart, length: lineEnd - lineStart))
-                cursorOffset = lineStart
-            }
-        case "J":
-            let mode = Int(params) ?? 0
-            if mode == 2 || mode == 3 {
-                storage.setAttributedString(NSAttributedString())
-                cursorOffset = 0
-            }
-        case "C":
-            let n = max(1, Int(params) ?? 1)
-            cursorOffset = min(storage.length, cursorOffset + n)
-        case "D":
-            let n = max(1, Int(params) ?? 1)
-            cursorOffset = max(currentLineStart(in: storage), cursorOffset - n)
-        case "G":
-            let col = max(1, Int(params) ?? 1)
-            cursorOffset = min(storage.length, currentLineStart(in: storage) + col - 1)
-        default:
-            break
-        }
-    }
-
-    private func applySGR(_ params: String) {
-        if params.isEmpty {
-            currentFG = Theme.text
-            currentBold = false
-            return
-        }
-        let codes = params.split(separator: ";").compactMap { Int($0) }
-        var idx = 0
-        while idx < codes.count {
-            let code = codes[idx]
-            switch code {
-            case 0:
-                currentFG = Theme.text
-                currentBold = false
-            case 1:
-                currentBold = true
-            case 22:
-                currentBold = false
-            case 30...37:
-                currentFG = Self.ansi16[code - 30]
-            case 39:
-                currentFG = Theme.text
-            case 90...97:
-                currentFG = Self.ansi16[code - 90 + 8]
-            case 38:
-                if idx + 2 < codes.count && codes[idx + 1] == 5 {
-                    currentFG = color256(codes[idx + 2])
-                    idx += 2
-                } else if idx + 4 < codes.count && codes[idx + 1] == 2 {
-                    currentFG = NSColor(
-                        srgbRed: CGFloat(codes[idx + 2]) / 255.0,
-                        green: CGFloat(codes[idx + 3]) / 255.0,
-                        blue: CGFloat(codes[idx + 4]) / 255.0,
-                        alpha: 1.0
-                    )
-                    idx += 4
-                }
-            default:
-                break
-            }
-            idx += 1
-        }
-    }
-
-    private func color256(_ n: Int) -> NSColor {
-        if n < 16 { return Self.ansi16[max(0, n)] }
-        if n >= 232 {
-            let gray = CGFloat(8 + (n - 232) * 10) / 255.0
-            return NSColor(srgbRed: gray, green: gray, blue: gray, alpha: 1.0)
-        }
-        let v = n - 16
-        let r = CGFloat((v / 36) * 51) / 255.0
-        let g = CGFloat(((v / 6) % 6) * 51) / 255.0
-        let b = CGFloat((v % 6) * 51) / 255.0
-        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
-    }
-
-    func clearScreen() {
-        textView.textStorage?.setAttributedString(NSAttributedString())
-        cursorOffset = 0
+    @objc private func dockClicked() {
+        onToggleDock?()
     }
 
     @objc private func clearClicked() {
-        clearScreen()
-        writeToPTY(Data([0x0C])) // Ctrl+L to redraw prompt
+        canvas.clearAll()
+        writeToPTY(Data([0x0C]))
     }
 
     @objc private func restartClicked() {
