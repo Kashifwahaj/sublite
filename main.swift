@@ -1,40 +1,168 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var editorController: EditorWindowController?
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var windowControllers: [EditorWindowController] = []
     private var pendingURLs: [URL] = []
+    private var hasFinishedLaunching = false
+    private var nextCascadePoint: NSPoint = .zero
+
+    private var activeEditorController: EditorWindowController? {
+        if let keyController = NSApp.keyWindow?.windowController as? EditorWindowController {
+            return keyController
+        }
+        if let mainController = NSApp.mainWindow?.windowController as? EditorWindowController {
+            return mainController
+        }
+        return windowControllers.last
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenus()
-        let controller = EditorWindowController()
-        controller.showWindow(nil)
-        self.editorController = controller
+        hasFinishedLaunching = true
 
         let cliURLs = CommandLine.arguments.dropFirst()
             .filter { !$0.hasPrefix("-") }
             .map { URL(fileURLWithPath: $0) }
         let allURLs = pendingURLs + cliURLs
-        if !allURLs.isEmpty {
-            controller.handleIncomingURLs(allURLs)
-            pendingURLs.removeAll()
+        pendingURLs.removeAll()
+
+        if allURLs.isEmpty {
+            let controller = createWindowController()
+            controller.showWindow(nil)
+        } else {
+            openInitialURLs(allURLs)
         }
+
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    // Handles dragging files or folders onto the Dock / App icon
+    // Handles dragging files or folders onto the Dock / App icon or `open -a SubLite.app ...`
     func application(_ application: NSApplication, open urls: [URL]) {
-        if let controller = editorController {
-            controller.handleIncomingURLs(urls)
-            controller.showWindow(nil)
-            NSApp.activate(ignoringOtherApps: true)
-        } else {
+        guard !urls.isEmpty else { return }
+
+        if !hasFinishedLaunching {
             pendingURLs.append(contentsOf: urls)
+            return
+        }
+
+        let (folders, files) = partitionURLs(urls)
+
+        if windowControllers.isEmpty {
+            openInitialURLs(urls)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let target = activeEditorController ?? createWindowController()
+        target.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        for fileURL in files {
+            target.openFile(fileURL)
+        }
+
+        if !folders.isEmpty {
+            target.handleIncomingFolders(folders)
         }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return true
     }
+
+    // MARK: - Window Management
+
+    @discardableResult
+    private func createWindowController() -> EditorWindowController {
+        let controller = EditorWindowController()
+        controller.window?.delegate = self
+        controller.onOpenFoldersInNewWindows = { [weak self] folderURLs in
+            self?.openFoldersInNewWindows(folderURLs)
+        }
+
+        if let window = controller.window {
+            if windowControllers.isEmpty {
+                window.center()
+                nextCascadePoint = window.cascadeTopLeft(from: .zero)
+            } else {
+                nextCascadePoint = window.cascadeTopLeft(from: nextCascadePoint)
+            }
+        }
+
+        windowControllers.append(controller)
+        return controller
+    }
+
+    private func openInitialURLs(_ urls: [URL]) {
+        let (folders, files) = partitionURLs(urls)
+
+        if folders.isEmpty {
+            let controller = createWindowController()
+            controller.showWindow(nil)
+            for fileURL in files {
+                controller.openFile(fileURL)
+            }
+            return
+        }
+
+        // Open the first folder (plus any standalone files) in the primary window
+        let firstController = createWindowController()
+        firstController.showWindow(nil)
+        firstController.openFolder(folders[0])
+        for fileURL in files {
+            firstController.openFile(fileURL)
+        }
+
+        // Open each additional folder in its own dedicated window
+        for folderURL in folders.dropFirst() {
+            let controller = createWindowController()
+            controller.showWindow(nil)
+            controller.openFolder(folderURL)
+        }
+    }
+
+    private func openFoldersInNewWindows(_ folderURLs: [URL]) {
+        for folderURL in folderURLs {
+            let controller = createWindowController()
+            controller.showWindow(nil)
+            controller.openFolder(folderURL)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func partitionURLs(_ urls: [URL]) -> (folders: [URL], files: [URL]) {
+        var folders: [URL] = []
+        var files: [URL] = []
+
+        for url in urls {
+            let standardized = url.standardizedFileURL
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: standardized.path, isDirectory: &isDir) {
+                if isDir.boolValue {
+                    folders.append(standardized)
+                } else {
+                    files.append(standardized)
+                }
+            }
+        }
+        return (folders, files)
+    }
+
+    // MARK: - NSWindowDelegate
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closingWindow = notification.object as? NSWindow else { return }
+        if let index = windowControllers.firstIndex(where: { $0.window === closingWindow }) {
+            let controller = windowControllers[index]
+            controller.prepareForClose()
+            windowControllers.remove(at: index)
+        }
+        if windowControllers.isEmpty {
+            nextCascadePoint = .zero
+        }
+    }
+
+    // MARK: - Menus
 
     private func setupMenus() {
         let mainMenu = NSMenu()
@@ -54,6 +182,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(withTitle: "New File", action: #selector(newFile), keyEquivalent: "n")
+        let newWindowItem = NSMenuItem(title: "New Window", action: #selector(newWindow), keyEquivalent: "N")
+        newWindowItem.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(newWindowItem)
+        fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Open File...", action: #selector(openFileDialog), keyEquivalent: "o")
         let openFolderItem = NSMenuItem(title: "Open Folder...", action: #selector(openFolderDialog), keyEquivalent: "O")
         openFolderItem.keyEquivalentModifierMask = [.command, .shift]
@@ -120,37 +252,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.terminate(nil)
     }
 
-    @objc private func newFile() { editorController?.newFile() }
-    @objc private func saveFile() { editorController?.saveFile() }
-    @objc private func saveFileAs() { editorController?.saveFileAs() }
-    @objc private func showFind() { editorController?.showFindBar(focusReplace: false) }
-    @objc private func showReplace() { editorController?.showFindBar(focusReplace: true) }
-    @objc private func findNext() { editorController?.stepMatch(delta: 1) }
-    @objc private func findPrevious() { editorController?.stepMatch(delta: -1) }
-    @objc private func toggleSidebar() { editorController?.toggleSidebar() }
-    @objc private func toggleTerminal() { editorController?.toggleTerminal() }
-    @objc private func toggleWordWrap() { editorController?.toggleWordWrap() }
-    @objc private func zoomIn() { editorController?.zoomIn() }
-    @objc private func zoomOut() { editorController?.zoomOut() }
-    @objc private func resetZoom() { editorController?.resetZoom() }
+    @objc private func newWindow() {
+        let controller = createWindowController()
+        controller.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func newFile() {
+        let controller = activeEditorController ?? {
+            let c = createWindowController()
+            c.showWindow(nil)
+            return c
+        }()
+        controller.newFile()
+    }
+
+    @objc private func saveFile() { activeEditorController?.saveFile() }
+    @objc private func saveFileAs() { activeEditorController?.saveFileAs() }
+    @objc private func showFind() { activeEditorController?.showFindBar(focusReplace: false) }
+    @objc private func showReplace() { activeEditorController?.showFindBar(focusReplace: true) }
+    @objc private func findNext() { activeEditorController?.stepMatch(delta: 1) }
+    @objc private func findPrevious() { activeEditorController?.stepMatch(delta: -1) }
+    @objc private func toggleSidebar() { activeEditorController?.toggleSidebar() }
+    @objc private func toggleTerminal() { activeEditorController?.toggleTerminal() }
+    @objc private func toggleWordWrap() { activeEditorController?.toggleWordWrap() }
+    @objc private func zoomIn() { activeEditorController?.zoomIn() }
+    @objc private func zoomOut() { activeEditorController?.zoomOut() }
+    @objc private func resetZoom() { activeEditorController?.resetZoom() }
 
     @objc private func openFileDialog() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            editorController?.openFile(url)
-        }
+        let controller = activeEditorController ?? {
+            let c = createWindowController()
+            c.showWindow(nil)
+            return c
+        }()
+        controller.openFileDialog()
     }
 
     @objc private func openFolderDialog() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            editorController?.openFolder(url)
+        if let controller = activeEditorController {
+            controller.openFolderDialog()
+        } else {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = true
+            if panel.runModal() == .OK, !panel.urls.isEmpty {
+                openFoldersInNewWindows(panel.urls)
+            }
         }
     }
 }

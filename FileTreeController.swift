@@ -36,8 +36,36 @@ final class FileNode {
     }
 }
 
+private final class SidebarDropContainerView: NSView {
+    var onDropURLs: (([URL]) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not supported")
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: nil) else {
+            return []
+        }
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],
+              !urls.isEmpty else { return false }
+        onDropURLs?(urls)
+        return true
+    }
+}
+
 final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
-    let containerView = NSView()
+    private let sidebarContainer = SidebarDropContainerView()
+    var containerView: NSView { sidebarContainer }
     let scrollView = NSScrollView()
     let outlineView = NSOutlineView()
     private let headerLabel = NSTextField(labelWithString: "EXPLORER")
@@ -45,11 +73,16 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     private var rootNode: FileNode?
     var onSelectFile: ((URL) -> Void)?
     var onOpenFolderRequested: (() -> Void)?
+    var onDropURLs: (([URL]) -> Void)? {
+        didSet {
+            sidebarContainer.onDropURLs = onDropURLs
+        }
+    }
 
     override init() {
         super.init()
-        containerView.wantsLayer = true
-        containerView.layer?.backgroundColor = Theme.sidebarBg.cgColor
+        sidebarContainer.wantsLayer = true
+        sidebarContainer.layer?.backgroundColor = Theme.sidebarBg.cgColor
 
         headerLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
         headerLabel.textColor = Theme.gutterText
@@ -82,6 +115,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         outlineView.indentationPerLevel = 14
         outlineView.target = self
         outlineView.action = #selector(rowClicked)
+        outlineView.registerForDraggedTypes([.fileURL])
 
         scrollView.documentView = outlineView
         scrollView.hasVerticalScroller = true
@@ -90,13 +124,13 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         scrollView.borderType = .noBorder
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        containerView.addSubview(header)
-        containerView.addSubview(scrollView)
+        sidebarContainer.addSubview(header)
+        sidebarContainer.addSubview(scrollView)
 
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: containerView.topAnchor),
-            header.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+            header.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
+            header.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
             header.heightAnchor.constraint(equalToConstant: 28),
 
             headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
@@ -107,9 +141,9 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             openBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             scrollView.topAnchor.constraint(equalTo: header.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor)
+            scrollView.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
         ])
     }
 
@@ -140,7 +174,35 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
-    // MARK: - NSOutlineViewDataSource
+    // MARK: - NSOutlineViewDataSource Drag & Drop
+
+    func outlineView(
+        _ outlineView: NSOutlineView,
+        validateDrop info: NSDraggingInfo,
+        proposedItem item: Any?,
+        proposedChildIndex index: Int
+    ) -> NSDragOperation {
+        guard info.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: nil) else {
+            return []
+        }
+        outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex)
+        return .copy
+    }
+
+    func outlineView(
+        _ outlineView: NSOutlineView,
+        acceptDrop info: NSDraggingInfo,
+        item: Any?,
+        childIndex index: Int
+    ) -> Bool {
+        guard let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],
+              !urls.isEmpty else { return false }
+        onDropURLs?(urls)
+        return true
+    }
+
+    // MARK: - NSOutlineViewDataSource & NSOutlineViewDelegate
+
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         if item == nil { return rootNode == nil ? 0 : 1 }
         return (item as? FileNode)?.children.count ?? 0
@@ -155,7 +217,6 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         return (item as? FileNode)?.isDirectory ?? false
     }
 
-    // MARK: - NSOutlineViewDelegate
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? FileNode else { return nil }
         let id = NSUserInterfaceItemIdentifier("FileCell")

@@ -113,6 +113,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var isWordWrapEnabled = false
     private var terminalDockPosition: TerminalDockPosition = .bottom
 
+    // MARK: - Multi-Window State & Callbacks
+    var onOpenFoldersInNewWindows: (([URL]) -> Void)?
+
+    var hasOpenFolder: Bool {
+        return currentFolderURL != nil
+    }
+
+    private var hasOpenOrModifiedContent: Bool {
+        return currentFileURL != nil || !textView.string.isEmpty
+    }
+
     private var currentFileURL: URL?
     private var currentFolderURL: URL?
     private var currentLanguage: CodeLanguage = .plainText
@@ -301,6 +312,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         // Sidebar + SplitView
         fileTree.onSelectFile = { [weak self] url in self?.openFile(url) }
         fileTree.onOpenFolderRequested = { [weak self] in self?.openFolderDialog() }
+        fileTree.onDropURLs = { [weak self] urls in self?.handleIncomingURLs(urls) }
         splitView.isVertical = true
         splitView.dividerStyle = .thin
         splitView.delegate = self
@@ -412,17 +424,96 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         fileTree.containerView.isHidden = true
     }
 
+    // MARK: - Lifecycle Cleanup
+    func prepareForClose() {
+        terminalView.stopAllSessions()
+        for t in extraTerminals {
+            t.stopAllSessions()
+        }
+    }
+
     // MARK: - File & Folder Operations
     func handleIncomingURLs(_ urls: [URL]) {
+        var folders: [URL] = []
+        var files: [URL] = []
+
         for url in urls {
+            let standardized = url.standardizedFileURL
             var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) {
+            if FileManager.default.fileExists(atPath: standardized.path, isDirectory: &isDir) {
                 if isDir.boolValue {
-                    openFolder(url)
+                    folders.append(standardized)
                 } else {
-                    openFile(url)
+                    files.append(standardized)
                 }
             }
+        }
+
+        for fileURL in files {
+            openFile(fileURL)
+        }
+
+        if !folders.isEmpty {
+            handleIncomingFolders(folders)
+        }
+    }
+
+    func handleIncomingFolders(_ folders: [URL]) {
+        guard !folders.isEmpty else { return }
+
+        // Single folder dropped onto an empty window loads directly
+        if !hasOpenFolder && folders.count == 1 {
+            openFolder(folders[0])
+            return
+        }
+
+        promptForFolderOpenBehavior(folders)
+    }
+
+    private func promptForFolderOpenBehavior(_ folders: [URL]) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.icon = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: "Open Folder")
+
+        if folders.count == 1 {
+            let folderName = folders[0].lastPathComponent
+            alert.messageText = "Open \"\(folderName)\"?"
+            alert.informativeText = "This window already has a folder open. Choose whether to open it in a new window or replace the current workspace."
+        } else {
+            alert.messageText = "Open \(folders.count) Folders?"
+            alert.informativeText = "Open each folder in its own new window, or open \"\(folders[0].lastPathComponent)\" in the current window and the remaining \(folders.count - 1) in new windows."
+        }
+
+        alert.addButton(withTitle: "Open in New Window")      // .alertFirstButtonReturn
+        alert.addButton(withTitle: "Open in Current Window")  // .alertSecondButtonReturn
+        alert.addButton(withTitle: "Cancel")                  // .alertThirdButtonReturn
+
+        let applyChoice: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self = self else { return }
+            switch response {
+            case .alertFirstButtonReturn:
+                if !self.hasOpenFolder && !self.hasOpenOrModifiedContent {
+                    self.openFolder(folders[0])
+                    if folders.count > 1 {
+                        self.onOpenFoldersInNewWindows?(Array(folders.dropFirst()))
+                    }
+                } else {
+                    self.onOpenFoldersInNewWindows?(folders)
+                }
+            case .alertSecondButtonReturn:
+                self.openFolder(folders[0])
+                if folders.count > 1 {
+                    self.onOpenFoldersInNewWindows?(Array(folders.dropFirst()))
+                }
+            default:
+                break
+            }
+        }
+
+        if let window = self.window {
+            alert.beginSheetModal(for: window, completionHandler: applyChoice)
+        } else {
+            applyChoice(alert.runModal())
         }
     }
 
@@ -472,6 +563,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     func openFolder(_ url: URL) {
         currentFolderURL = url
+        window?.title = url.lastPathComponent
         fileTree.containerView.isHidden = false
         fileTree.loadFolder(url)
         splitView.setPosition(220, ofDividerAt: 0)
@@ -480,13 +572,33 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
     }
 
-    @objc private func openFolderDialog() {
+    @objc func openFileDialog() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK {
+            for url in panel.urls {
+                openFile(url)
+            }
+        }
+    }
+
+    @objc func openFolderDialog() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            openFolder(url)
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            let urls = panel.urls
+            if hasOpenFolder || hasOpenOrModifiedContent {
+                onOpenFoldersInNewWindows?(urls)
+            } else {
+                openFolder(urls[0])
+                if urls.count > 1 {
+                    onOpenFoldersInNewWindows?(Array(urls.dropFirst()))
+                }
+            }
         }
     }
 
