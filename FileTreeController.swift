@@ -81,18 +81,26 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     override init() {
         super.init()
-        sidebarContainer.wantsLayer = true
-        sidebarContainer.layer?.backgroundColor = Theme.sidebarBg.cgColor
+        let vibrancy = NSVisualEffectView()
+        vibrancy.material = .sidebar
+        vibrancy.blendingMode = .behindWindow
+        vibrancy.state = .active
+        vibrancy.translatesAutoresizingMaskIntoConstraints = false
+        sidebarContainer.addSubview(vibrancy)
+        NSLayoutConstraint.activate([
+            vibrancy.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
+            vibrancy.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
+            vibrancy.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            vibrancy.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
+        ])
 
         headerLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
-        headerLabel.textColor = Theme.gutterText
+        headerLabel.textColor = .secondaryLabelColor
         headerLabel.lineBreakMode = .byTruncatingTail
         headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        openBtn.bezelStyle = .rounded
-        openBtn.controlSize = .mini
-        openBtn.font = NSFont.systemFont(ofSize: 10)
+        openBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20)
         openBtn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         openBtn.target = self
         openBtn.action = #selector(openFolderClicked)
@@ -108,7 +116,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         outlineView.addTableColumn(column)
         outlineView.outlineTableColumn = column
         outlineView.headerView = nil
-        outlineView.backgroundColor = Theme.sidebarBg
+        outlineView.backgroundColor = .clear
         outlineView.rowHeight = 22
         outlineView.dataSource = self
         outlineView.delegate = self
@@ -119,8 +127,8 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
         scrollView.documentView = outlineView
         scrollView.hasVerticalScroller = true
-        scrollView.drawsBackground = true
-        scrollView.backgroundColor = Theme.sidebarBg
+        scrollView.drawsBackground = false
+        scrollView.backgroundColor = .clear
         scrollView.borderType = .noBorder
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -131,7 +139,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             header.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
             header.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: 28),
+            header.heightAnchor.constraint(equalToConstant: 30),
 
             headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
             headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: openBtn.leadingAnchor, constant: -6),

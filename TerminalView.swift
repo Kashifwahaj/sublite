@@ -1154,9 +1154,7 @@ final class TerminalView: NSView {
         let splitBtn = makeHeaderButton("Split", action: #selector(splitPaneClicked), tooltip: "New Parallel Terminal Pane")
         let killBtn = makeSymbolButton("trash", action: #selector(killActiveClicked), tooltip: "Kill Terminal")
         let clearBtn = makeHeaderButton("Clear", action: #selector(clearClicked), tooltip: "Clear Terminal")
-        dockBtn.bezelStyle = .rounded
-        dockBtn.controlSize = .mini
-        dockBtn.font = NSFont.systemFont(ofSize: 10)
+        dockBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20)
         dockBtn.toolTip = "Move Terminal"
         dockBtn.target = self
         dockBtn.action = #selector(dockClicked)
@@ -1183,7 +1181,7 @@ final class TerminalView: NSView {
             header.topAnchor.constraint(equalTo: topAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: 28),
+            header.heightAnchor.constraint(equalToConstant: 30),
 
             grip.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
             grip.centerYAnchor.constraint(equalTo: header.centerYAnchor),
@@ -1222,9 +1220,7 @@ final class TerminalView: NSView {
 
     private func makeHeaderButton(_ title: String, action: Selector, tooltip: String) -> HandCursorButton {
         let btn = HandCursorButton(title: title, target: self, action: action)
-        btn.bezelStyle = .rounded
-        btn.controlSize = .mini
-        btn.font = NSFont.systemFont(ofSize: 10)
+        btn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20)
         btn.toolTip = tooltip
         btn.translatesAutoresizingMaskIntoConstraints = false
         return btn
@@ -1234,8 +1230,7 @@ final class TerminalView: NSView {
         let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
         let btn = HandCursorButton(image: img ?? NSImage(), target: self, action: action)
-        btn.bezelStyle = .rounded
-        btn.controlSize = .mini
+        btn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20, circular: true)
         btn.toolTip = tooltip
         btn.translatesAutoresizingMaskIntoConstraints = false
         return btn

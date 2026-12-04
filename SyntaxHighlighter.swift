@@ -100,6 +100,77 @@ final class HandCursorButton: NSButton {
     }
 }
 
+extension NSButton {
+    /// Applies native macOS 26 Liquid Glass styling when running on macOS 26+,
+    /// falling back to a compact rounded bezel on earlier releases.
+    func applyLiquidGlassStyle(
+        controlSize: NSControl.ControlSize = .small,
+        fontSize: CGFloat = 11,
+        fixedHeight: CGFloat? = nil,
+        circular: Bool = false
+    ) {
+        self.controlSize = controlSize
+        self.font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
+        if #available(macOS 26.0, *) {
+            self.bezelStyle = .glass
+            self.borderShape = circular ? .circle : .capsule
+            self.tintProminence = .none
+            self.contentTintColor = nil
+        } else {
+            self.bezelStyle = .rounded
+            self.contentTintColor = NSColor(white: 0.92, alpha: 1.0)
+        }
+        if let h = fixedHeight {
+            heightAnchor.constraint(equalToConstant: h).isActive = true
+            if circular {
+                widthAnchor.constraint(equalToConstant: h).isActive = true
+            }
+        }
+    }
+}
+
+enum LiquidGlassChrome {
+    /// Wraps a non-button accessory control (such as a drag grip) in a native macOS 26
+    /// `NSGlassEffectView` capsule, falling back to a dark translucent pill on older macOS.
+    static func wrapInGlassCapsule(_ child: NSView, width: CGFloat, height: CGFloat) -> NSView {
+        child.translatesAutoresizingMaskIntoConstraints = false
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            glass.cornerRadius = height / 2.0
+            glass.contentView = child
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                glass.widthAnchor.constraint(equalToConstant: width),
+                glass.heightAnchor.constraint(equalToConstant: height),
+                child.centerXAnchor.constraint(equalTo: glass.centerXAnchor),
+                child.centerYAnchor.constraint(equalTo: glass.centerYAnchor),
+                child.widthAnchor.constraint(equalToConstant: width - 4),
+                child.heightAnchor.constraint(equalToConstant: height - 4)
+            ])
+            return glass
+        } else {
+            let box = NSView()
+            box.wantsLayer = true
+            box.layer?.backgroundColor = NSColor(white: 0.16, alpha: 0.78).cgColor
+            box.layer?.cornerRadius = height / 2.0
+            box.layer?.borderColor = NSColor(white: 1.0, alpha: 0.12).cgColor
+            box.layer?.borderWidth = 0.5
+            box.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(child)
+            NSLayoutConstraint.activate([
+                box.widthAnchor.constraint(equalToConstant: width),
+                box.heightAnchor.constraint(equalToConstant: height),
+                child.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+                child.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+                child.widthAnchor.constraint(equalToConstant: width - 4),
+                child.heightAnchor.constraint(equalToConstant: height - 4)
+            ])
+            return box
+        }
+    }
+}
+
 final class SyntaxHighlighter {
     private struct Rule {
         let regex: NSRegularExpression

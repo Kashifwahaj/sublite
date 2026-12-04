@@ -76,17 +76,15 @@ final class FindReplaceBar: NSView, NSTextFieldDelegate {
 
     private func makeButton(_ title: String, action: Selector) -> HandCursorButton {
         let btn = HandCursorButton(title: title, target: self, action: action)
-        btn.bezelStyle = .rounded
-        btn.controlSize = .small
+        btn.applyLiquidGlassStyle(controlSize: .small, fontSize: 11, fixedHeight: 20)
         return btn
     }
 
     private func makeIconButton(_ symbolName: String, tooltip: String, action: Selector) -> HandCursorButton {
         let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
         let btn = HandCursorButton(image: img ?? NSImage(), target: self, action: action)
-        btn.bezelStyle = .rounded
-        btn.controlSize = .small
+        btn.applyLiquidGlassStyle(controlSize: .small, fontSize: 11, fixedHeight: 20, circular: true)
         btn.toolTip = tooltip
         return btn
     }

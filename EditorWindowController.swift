@@ -103,7 +103,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let terminalDockBtn = HandCursorButton(title: "Term: Bottom", target: nil, action: nil)
     private let sidebarSideBtn = HandCursorButton(title: "Sidebar: Left", target: nil, action: nil)
     private let wrapBtn = HandCursorButton(title: "Wrap: Off", target: nil, action: nil)
-    private let openInBrowserBtn = HandCursorButton(title: "  Open in Browser  ", target: nil, action: nil)
+    private let openInBrowserBtn = HandCursorButton(title: "Open in Browser", target: nil, action: nil)
+    private let topOpenFolderBtn = HandCursorButton(title: "Open Folder", target: nil, action: nil)
+    private let topOpenFileBtn = HandCursorButton(title: "Open File", target: nil, action: nil)
     private let editorDragHandle = DragGripView(tooltip: "Drag Editor to Reposition")
     private let dropPreviewView = NSView()
     private let quickOpenPanel = QuickOpenPanel()
@@ -157,7 +159,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         )
         win.title = "SubLite"
         win.appearance = NSAppearance(named: .darkAqua)
-        win.backgroundColor = Theme.background
+        win.isOpaque = false
+        win.backgroundColor = .clear
         win.minSize = NSSize(width: 600, height: 400)
         win.center()
         super.init(window: win)
@@ -211,6 +214,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         // Right pane (Gutter + Editor + Find Bar)
         let rightPane = NSView()
+        rightPane.wantsLayer = true
+        rightPane.layer?.backgroundColor = Theme.background.cgColor
         editorScrollView.translatesAutoresizingMaskIntoConstraints = false
         findBar.translatesAutoresizingMaskIntoConstraints = false
         findBar.isHidden = true
@@ -218,41 +223,31 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         rightPane.addSubview(editorScrollView)
         rightPane.addSubview(findBar)
 
-        openInBrowserBtn.isBordered = false
-        openInBrowserBtn.wantsLayer = true
-        openInBrowserBtn.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.92).cgColor
-        openInBrowserBtn.layer?.cornerRadius = 6
-        openInBrowserBtn.layer?.borderWidth = 1
-        openInBrowserBtn.layer?.borderColor = NSColor(white: 1.0, alpha: 0.18).cgColor
-        openInBrowserBtn.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        openInBrowserBtn.contentTintColor = NSColor(white: 0.92, alpha: 1.0)
-        openInBrowserBtn.target = self
-        openInBrowserBtn.action = #selector(openInBrowserButtonClicked)
-        openInBrowserBtn.translatesAutoresizingMaskIntoConstraints = false
-        openInBrowserBtn.isHidden = true
-        rightPane.addSubview(openInBrowserBtn)
+        let configureNativeTopBtn: (HandCursorButton, String, Selector) -> Void = { btn, symbol, action in
+            btn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 11.5, fixedHeight: 24)
+            btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: btn.title)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+            btn.imagePosition = .imageLeading
+            btn.target = self
+            btn.action = action
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            rightPane.addSubview(btn)
+        }
 
-        editorCloseBtn.isBordered = false
+        configureNativeTopBtn(openInBrowserBtn, "safari", #selector(openInBrowserButtonClicked))
+        openInBrowserBtn.isHidden = true
+
+        configureNativeTopBtn(topOpenFolderBtn, "folder", #selector(openFolderDialog))
+        configureNativeTopBtn(topOpenFileBtn, "doc", #selector(openFileDialog))
+
+        editorCloseBtn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 11.5, fixedHeight: 24, circular: true)
         editorCloseBtn.imagePosition = .imageOnly
-        editorCloseBtn.imageScaling = .scaleProportionallyDown
-        editorCloseBtn.wantsLayer = true
-        editorCloseBtn.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.9).cgColor
-        editorCloseBtn.layer?.cornerRadius = 6
-        editorCloseBtn.layer?.borderWidth = 0.5
-        editorCloseBtn.layer?.borderColor = NSColor.white.withAlphaComponent(0.1).cgColor
-        editorCloseBtn.contentTintColor = NSColor(white: 0.82, alpha: 1.0)
         editorCloseBtn.toolTip = "Close Editor"
         editorCloseBtn.target = self
         editorCloseBtn.action = #selector(editorButtonClicked)
         editorCloseBtn.translatesAutoresizingMaskIntoConstraints = false
         rightPane.addSubview(editorCloseBtn)
 
-        editorDragHandle.wantsLayer = true
-        editorDragHandle.layer?.backgroundColor = Theme.statusBg.withAlphaComponent(0.9).cgColor
-        editorDragHandle.layer?.cornerRadius = 6
-        editorDragHandle.layer?.borderWidth = 0.5
-        editorDragHandle.layer?.borderColor = NSColor.white.withAlphaComponent(0.1).cgColor
-        editorDragHandle.translatesAutoresizingMaskIntoConstraints = false
         editorDragHandle.onDragMoved = { [weak self] event in
             guard let self = self else { return }
             self.updateDropPreview(for: event, pane: self.editorPreviewSplitView)
@@ -260,19 +255,16 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         editorDragHandle.onDragEnded = { [weak self] _ in
             self?.commitDropPreview()
         }
-        rightPane.addSubview(editorDragHandle)
+        let editorDragPill = LiquidGlassChrome.wrapInGlassCapsule(editorDragHandle, width: 24, height: 24)
+        rightPane.addSubview(editorDragPill)
 
         findBarHeightConstraint = findBar.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             editorCloseBtn.topAnchor.constraint(equalTo: rightPane.topAnchor, constant: 8),
             editorCloseBtn.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -14),
-            editorCloseBtn.widthAnchor.constraint(equalToConstant: 24),
-            editorCloseBtn.heightAnchor.constraint(equalToConstant: 24),
 
-            editorDragHandle.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
-            editorDragHandle.trailingAnchor.constraint(equalTo: editorCloseBtn.leadingAnchor, constant: -6),
-            editorDragHandle.widthAnchor.constraint(equalToConstant: 24),
-            editorDragHandle.heightAnchor.constraint(equalToConstant: 24),
+            editorDragPill.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
+            editorDragPill.trailingAnchor.constraint(equalTo: editorCloseBtn.leadingAnchor, constant: -6),
 
             lineNumberView.topAnchor.constraint(equalTo: rightPane.topAnchor),
             lineNumberView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
@@ -290,8 +282,13 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             findBarHeightConstraint,
 
             openInBrowserBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
-            openInBrowserBtn.trailingAnchor.constraint(equalTo: editorDragHandle.leadingAnchor, constant: -8),
-            openInBrowserBtn.heightAnchor.constraint(equalToConstant: 24)
+            openInBrowserBtn.trailingAnchor.constraint(equalTo: editorDragPill.leadingAnchor, constant: -6),
+
+            topOpenFolderBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
+            topOpenFolderBtn.trailingAnchor.constraint(equalTo: editorDragPill.leadingAnchor, constant: -6),
+
+            topOpenFileBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
+            topOpenFileBtn.trailingAnchor.constraint(equalTo: topOpenFolderBtn.leadingAnchor, constant: -6)
         ])
 
         // Editor + Markdown Preview split
@@ -317,6 +314,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
         terminalView.isHidden = true
 
+        rightSplitView.wantsLayer = true
+        rightSplitView.layer?.backgroundColor = Theme.background.cgColor
         rightSplitView.isVertical = false
         rightSplitView.dividerStyle = .thin
         rightSplitView.delegate = self
@@ -650,6 +649,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         if !terminalView.isHidden {
             terminalView.setWorkingDirectory(url)
         }
+        updateTopOpenButtons()
     }
 
     @objc func openFileDialog() {
@@ -1161,7 +1161,15 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let ext = currentFileURL?.pathExtension.lowercased()
         let isHTMLFile = (ext == "html" || ext == "htm")
         openInBrowserBtn.isHidden = !(isHTMLFile && currentFileURL != nil)
+        updateTopOpenButtons()
         updateCursorPosition()
+    }
+
+    private func updateTopOpenButtons() {
+        let noFolder = (currentFolderURL == nil)
+        let noFile = (currentFileURL == nil)
+        topOpenFolderBtn.isHidden = !noFolder || !openInBrowserBtn.isHidden
+        topOpenFileBtn.isHidden = !(noFolder && noFile) || !openInBrowserBtn.isHidden
     }
 
     private func updateCursorPosition() {
