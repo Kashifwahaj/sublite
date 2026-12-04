@@ -87,6 +87,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     // Bottom status bar controls
+    private let statusBar = NSView()
+    private var statusBarHeightConstraint: NSLayoutConstraint!
+    private let hideBottomBarBtn = HandCursorButton(
+        image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Hide Bottom Bar")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)) ?? NSImage(),
+        target: nil,
+        action: nil
+    )
     private let pathLabel = NSTextField(labelWithString: "Untitled")
     private let cursorLabel = NSTextField(labelWithString: "Ln 1, Col 1")
     private let langPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -100,7 +108,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         target: nil,
         action: nil
     )
-    private let terminalDockBtn = HandCursorButton(title: "Term: Bottom", target: nil, action: nil)
+    private let terminalDockBtn = HandCursorButton(title: "Term: Right", target: nil, action: nil)
     private let sidebarSideBtn = HandCursorButton(title: "Sidebar: Left", target: nil, action: nil)
     private let wrapBtn = HandCursorButton(title: "Wrap: Off", target: nil, action: nil)
     private let openInBrowserBtn = HandCursorButton(title: "Open in Browser", target: nil, action: nil)
@@ -114,7 +122,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var pendingHoveredRegion: TerminalDockPosition?
     private var isSidebarOnRight = false
     private var isWordWrapEnabled = false
-    private var terminalDockPosition: TerminalDockPosition = .bottom
+    private var terminalDockPosition: TerminalDockPosition = .right
 
     var isAutoSaveEnabled: Bool {
         get {
@@ -122,6 +130,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             return UserDefaults.standard.bool(forKey: "SubLite.AutoSaveEnabled")
         }
         set { UserDefaults.standard.set(newValue, forKey: "SubLite.AutoSaveEnabled") }
+    }
+    var isBottomBarHidden: Bool {
+        get { UserDefaults.standard.bool(forKey: "SubLite.BottomBarHidden") }
+        set { UserDefaults.standard.set(newValue, forKey: "SubLite.BottomBarHidden") }
     }
     private var autoSaveWorkItem: DispatchWorkItem?
 
@@ -169,6 +181,21 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override func showWindow(_ sender: Any?) {
+        super.showWindow(sender)
+        window?.layoutIfNeeded()
+        if fileTree.containerView.isHidden {
+            splitView.adjustSubviews()
+        } else {
+            positionSidebar()
+        }
+        if !terminalView.isHidden {
+            redistributeRightSplit()
+            let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
+            terminalView.ensureStarted(in: dir)
+        }
+    }
 
     private func setupUI() {
         guard let window = window else { return }
@@ -312,11 +339,12 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         terminalView.onDragEnded = { [weak self] _ in
             self?.commitDropPreview()
         }
-        terminalView.isHidden = true
+        terminalView.updateDockTitle(positionLabel: terminalDockPosition.rawValue)
+        terminalView.isHidden = false
 
         rightSplitView.wantsLayer = true
         rightSplitView.layer?.backgroundColor = Theme.background.cgColor
-        rightSplitView.isVertical = false
+        rightSplitView.isVertical = true
         rightSplitView.dividerStyle = .thin
         rightSplitView.delegate = self
         rightSplitView.addArrangedSubview(editorPreviewSplitView)
@@ -336,10 +364,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         splitView.setHoldingPriority(.defaultLow, forSubviewAt: 0)
         splitView.setHoldingPriority(.defaultLow, forSubviewAt: 1)
         splitView.translatesAutoresizingMaskIntoConstraints = false
-        splitView.setPosition(220, ofDividerAt: 0)
 
         // Bottom Status Bar
-        let statusBar = NSView()
         statusBar.wantsLayer = true
         statusBar.layer?.backgroundColor = Theme.statusBg.cgColor
         statusBar.translatesAutoresizingMaskIntoConstraints = false
@@ -350,7 +376,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             lbl.translatesAutoresizingMaskIntoConstraints = false
             statusBar.addSubview(lbl)
         }
-        pathLabel.lineBreakMode = .byTruncatingHead
+        pathLabel.lineBreakMode = .byTruncatingMiddle
 
         for btn in [previewBtn, sidebarSideBtn, wrapBtn, editorBtn, terminalBtn, terminalDockBtn] {
             btn.isBordered = false
@@ -379,12 +405,26 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         langPopup.action = #selector(languageChanged(_:))
         statusBar.addSubview(langPopup)
 
+        hideBottomBarBtn.isBordered = false
+        hideBottomBarBtn.imagePosition = .imageOnly
+        hideBottomBarBtn.contentTintColor = NSColor(white: 0.65, alpha: 1.0)
+        hideBottomBarBtn.toolTip = "Hide Bottom Bar (⌥⌘B)"
+        hideBottomBarBtn.target = self
+        hideBottomBarBtn.action = #selector(hideBottomBarButtonClicked)
+        hideBottomBarBtn.translatesAutoresizingMaskIntoConstraints = false
+        statusBar.addSubview(hideBottomBarBtn)
+
         NSLayoutConstraint.activate([
             pathLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
             pathLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
             pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: previewBtn.leadingAnchor, constant: -12),
 
-            encodingLabel.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -12),
+            hideBottomBarBtn.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -8),
+            hideBottomBarBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            hideBottomBarBtn.widthAnchor.constraint(equalToConstant: 18),
+            hideBottomBarBtn.heightAnchor.constraint(equalToConstant: 18),
+
+            encodingLabel.trailingAnchor.constraint(equalTo: hideBottomBarBtn.leadingAnchor, constant: -8),
             encodingLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
             langPopup.trailingAnchor.constraint(equalTo: encodingLabel.leadingAnchor, constant: -4),
@@ -435,6 +475,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let quickOpenWidth = quickOpenPanel.widthAnchor.constraint(equalToConstant: 560)
         quickOpenWidth.priority = .defaultHigh
 
+        statusBarHeightConstraint = statusBar.heightAnchor.constraint(equalToConstant: 24)
         NSLayoutConstraint.activate([
             quickOpenPanel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
             quickOpenPanel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
@@ -450,11 +491,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             statusBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            statusBar.heightAnchor.constraint(equalToConstant: 24)
+            statusBarHeightConstraint
         ])
 
-        // Collapse sidebar initially until a folder is opened
+        // Collapse sidebar initially until a folder is opened (before layout so splitView starts full-width)
         fileTree.containerView.isHidden = true
+        applyBottomBarVisibility()
+        splitView.adjustSubviews()
+        redistributeRightSplit()
     }
 
     // MARK: - Lifecycle Cleanup
@@ -645,7 +689,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         fileTree.containerView.isHidden = false
         fileTree.loadFolder(url)
         quickOpenPanel.indexFolder(url)
-        splitView.setPosition(220, ofDividerAt: 0)
+        positionSidebar()
         if !terminalView.isHidden {
             terminalView.setWorkingDirectory(url)
         }
@@ -714,6 +758,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         splitView.setHoldingPriority(.defaultLow, forSubviewAt: 1)
         if !fileTree.containerView.isHidden {
             positionSidebar()
+        } else {
+            splitView.adjustSubviews()
         }
     }
 
@@ -1004,6 +1050,22 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         toggleWordWrap()
     }
 
+    @objc private func hideBottomBarButtonClicked() {
+        toggleBottomBar()
+    }
+
+    func toggleBottomBar() {
+        isBottomBarHidden.toggle()
+        applyBottomBarVisibility()
+    }
+
+    private func applyBottomBarVisibility() {
+        let hidden = isBottomBarHidden
+        statusBar.isHidden = hidden
+        statusBarHeightConstraint.constant = hidden ? 0 : 24
+        window?.contentView?.layoutSubtreeIfNeeded()
+    }
+
     func toggleWordWrap() {
         isWordWrapEnabled.toggle()
         wrapBtn.title = isWordWrapEnabled ? "Wrap: On" : "Wrap: Off"
@@ -1156,7 +1218,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let name = currentFileURL?.lastPathComponent ?? "Untitled"
         let dot = isDirty ? " ●" : ""
         window?.title = "\(name)\(dot) — SubLite"
-        pathLabel.stringValue = (currentFileURL?.path ?? "Untitled") + dot
+        pathLabel.stringValue = name + dot
+        pathLabel.toolTip = currentFileURL?.path
         langPopup.selectItem(withTitle: currentLanguage.rawValue)
         let ext = currentFileURL?.pathExtension.lowercased()
         let isHTMLFile = (ext == "html" || ext == "htm")

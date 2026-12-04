@@ -228,6 +228,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar), keyEquivalent: "b")
+        let bottomBarItem = NSMenuItem(title: "Hide Bottom Bar", action: #selector(toggleBottomBar), keyEquivalent: "b")
+        bottomBarItem.keyEquivalentModifierMask = [.command, .option]
+        viewMenu.addItem(bottomBarItem)
         viewMenu.addItem(withTitle: "Toggle Terminal", action: #selector(toggleTerminal), keyEquivalent: "j")
         let voiceDictateItem = NSMenuItem(title: "Voice Dictate in Terminal", action: #selector(voiceDictate), keyEquivalent: "V")
         voiceDictateItem.keyEquivalentModifierMask = [.command, .shift]
@@ -279,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func findNext() { activeEditorController?.stepMatch(delta: 1) }
     @objc private func findPrevious() { activeEditorController?.stepMatch(delta: -1) }
     @objc private func toggleSidebar() { activeEditorController?.toggleSidebar() }
+    @objc private func toggleBottomBar() { activeEditorController?.toggleBottomBar() }
     @objc private func toggleTerminal() { activeEditorController?.toggleTerminal() }
     @objc private func voiceDictate() { activeEditorController?.triggerVoiceDictate() }
     @objc private func toggleWordWrap() { activeEditorController?.toggleWordWrap() }
@@ -292,6 +296,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if menuItem.action == #selector(toggleAutoSave) {
             let enabled = activeEditorController?.isAutoSaveEnabled ?? true
             menuItem.state = enabled ? .on : .off
+        } else if menuItem.action == #selector(toggleBottomBar) {
+            let hidden = activeEditorController?.isBottomBarHidden ?? false
+            menuItem.title = hidden ? "Show Bottom Bar" : "Hide Bottom Bar"
         }
         return true
     }

@@ -1077,7 +1077,7 @@ final class TerminalView: NSView {
     private let grip = DragGripView(tooltip: "Drag Terminal to Reposition")
     private let tabsStack = NSStackView()
     private let contentHost = NSView()
-    private let dockBtn = HandCursorButton(title: "Bottom", target: nil, action: nil)
+    private let dockBtn = HandCursorButton(title: "Right", target: nil, action: nil)
 
     private var sessions: [TerminalSession] = []
     private var activeSessionIndex = -1
