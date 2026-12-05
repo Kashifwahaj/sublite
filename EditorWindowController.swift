@@ -114,9 +114,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let openInBrowserBtn = HandCursorButton(title: "Open in Browser", target: nil, action: nil)
     private let topOpenFolderBtn = HandCursorButton(title: "Open Folder", target: nil, action: nil)
     private let topOpenFileBtn = HandCursorButton(title: "Open File", target: nil, action: nil)
+    private let topProjectsBtn = HandCursorButton(
+        image: NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Project Manager")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)) ?? NSImage(),
+        target: nil,
+        action: nil
+    )
     private let editorDragHandle = DragGripView(tooltip: "Drag Editor to Reposition")
     private let dropPreviewView = NSView()
     private let quickOpenPanel = QuickOpenPanel()
+    private let projectManagerPanel = ProjectManagerPanel()
+    private let recentProjectsView = RecentProjectsView()
     private var extraTerminals: [TerminalView] = []
     private weak var draggedPane: NSView?
     private var pendingHoveredRegion: TerminalDockPosition?
@@ -190,7 +198,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         } else {
             positionSidebar()
         }
-        if !terminalView.isHidden {
+        if recentProjectsView.isHidden && !terminalView.isHidden {
             redistributeRightSplit()
             let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
             terminalView.ensureStarted(in: dir)
@@ -267,6 +275,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         configureNativeTopBtn(topOpenFolderBtn, "folder", #selector(openFolderDialog))
         configureNativeTopBtn(topOpenFileBtn, "doc", #selector(openFileDialog))
 
+        topProjectsBtn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 11.5, fixedHeight: 24, circular: true)
+        topProjectsBtn.imagePosition = .imageOnly
+        topProjectsBtn.toolTip = "Project Manager (⌥⌘P)"
+        topProjectsBtn.target = self
+        topProjectsBtn.action = #selector(projectManagerButtonClicked)
+        topProjectsBtn.translatesAutoresizingMaskIntoConstraints = false
+        rightPane.addSubview(topProjectsBtn)
+
         editorCloseBtn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 11.5, fixedHeight: 24, circular: true)
         editorCloseBtn.imagePosition = .imageOnly
         editorCloseBtn.toolTip = "Close Editor"
@@ -293,6 +309,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             editorDragPill.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
             editorDragPill.trailingAnchor.constraint(equalTo: editorCloseBtn.leadingAnchor, constant: -6),
 
+            topProjectsBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
+            topProjectsBtn.trailingAnchor.constraint(equalTo: editorDragPill.leadingAnchor, constant: -6),
+
             lineNumberView.topAnchor.constraint(equalTo: rightPane.topAnchor),
             lineNumberView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
             lineNumberView.bottomAnchor.constraint(equalTo: findBar.topAnchor),
@@ -309,10 +328,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             findBarHeightConstraint,
 
             openInBrowserBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
-            openInBrowserBtn.trailingAnchor.constraint(equalTo: editorDragPill.leadingAnchor, constant: -6),
+            openInBrowserBtn.trailingAnchor.constraint(equalTo: topProjectsBtn.leadingAnchor, constant: -6),
 
             topOpenFolderBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
-            topOpenFolderBtn.trailingAnchor.constraint(equalTo: editorDragPill.leadingAnchor, constant: -6),
+            topOpenFolderBtn.trailingAnchor.constraint(equalTo: topProjectsBtn.leadingAnchor, constant: -6),
 
             topOpenFileBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
             topOpenFileBtn.trailingAnchor.constraint(equalTo: topOpenFolderBtn.leadingAnchor, constant: -6)
@@ -355,6 +374,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         // Sidebar + SplitView
         fileTree.onSelectFile = { [weak self] url in self?.openFile(url) }
         fileTree.onOpenFolderRequested = { [weak self] in self?.openFolderDialog() }
+        fileTree.onShowProjectManager = { [weak self] in self?.showProjectManager() }
         fileTree.onDropURLs = { [weak self] urls in self?.handleIncomingURLs(urls) }
         splitView.isVertical = true
         splitView.dividerStyle = .thin
@@ -453,6 +473,15 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         ])
 
         root.addSubview(splitView)
+
+        recentProjectsView.translatesAutoresizingMaskIntoConstraints = false
+        recentProjectsView.onOpenProject = { [weak self] url in self?.openFolder(url) }
+        recentProjectsView.onOpenInNewWindow = { [weak self] url in self?.onOpenFoldersInNewWindows?([url]) }
+        recentProjectsView.onOpenFolderRequested = { [weak self] in self?.openFolderDialog() }
+        recentProjectsView.onOpenFileRequested = { [weak self] in self?.openFileDialog() }
+        recentProjectsView.onNewFileRequested = { [weak self] in self?.newFile() }
+        root.addSubview(recentProjectsView)
+
         root.addSubview(statusBar)
 
         dropPreviewView.wantsLayer = true
@@ -472,8 +501,29 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
         root.addSubview(quickOpenPanel)
 
+        projectManagerPanel.translatesAutoresizingMaskIntoConstraints = false
+        projectManagerPanel.isHidden = true
+        projectManagerPanel.onSelectProject = { [weak self] url, inNewWindow in
+            guard let self = self else { return }
+            if inNewWindow {
+                self.onOpenFoldersInNewWindows?([url])
+            } else {
+                self.openFolder(url)
+            }
+        }
+        projectManagerPanel.onOpenNewFolderRequested = { [weak self] in self?.openFolderDialog() }
+        projectManagerPanel.onClose = { [weak self] in
+            guard let self = self else { return }
+            if self.recentProjectsView.isHidden {
+                self.window?.makeFirstResponder(self.textView)
+            }
+        }
+        root.addSubview(projectManagerPanel)
+
         let quickOpenWidth = quickOpenPanel.widthAnchor.constraint(equalToConstant: 560)
         quickOpenWidth.priority = .defaultHigh
+        let projectManagerWidth = projectManagerPanel.widthAnchor.constraint(equalToConstant: 560)
+        projectManagerWidth.priority = .defaultHigh
 
         statusBarHeightConstraint = statusBar.heightAnchor.constraint(equalToConstant: 24)
         NSLayoutConstraint.activate([
@@ -483,10 +533,21 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             quickOpenPanel.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
             quickOpenPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
 
+            projectManagerPanel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            projectManagerPanel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            projectManagerWidth,
+            projectManagerPanel.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
+            projectManagerPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: 340),
+
             splitView.topAnchor.constraint(equalTo: root.topAnchor),
             splitView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             splitView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             splitView.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+
+            recentProjectsView.topAnchor.constraint(equalTo: root.topAnchor),
+            recentProjectsView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            recentProjectsView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            recentProjectsView.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
 
             statusBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -512,6 +573,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     func showQuickOpen() {
+        if !projectManagerPanel.isHidden {
+            projectManagerPanel.closeManager()
+        }
         if !quickOpenPanel.isHidden {
             quickOpenPanel.closePalette()
             return
@@ -520,6 +584,31 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             quickOpenPanel.indexFolder(dir)
         }
         quickOpenPanel.openPalette()
+    }
+
+    @objc private func projectManagerButtonClicked() {
+        showProjectManager()
+    }
+
+    func showProjectManager() {
+        if !quickOpenPanel.isHidden {
+            quickOpenPanel.closePalette()
+        }
+        if !projectManagerPanel.isHidden {
+            projectManagerPanel.closeManager()
+            return
+        }
+        projectManagerPanel.openManager(currentFolder: currentFolderURL)
+    }
+
+    private func enterWorkspaceIfNeeded() {
+        guard !recentProjectsView.isHidden else { return }
+        recentProjectsView.isHidden = true
+        if !terminalView.isHidden {
+            redistributeRightSplit()
+            let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
+            terminalView.ensureStarted(in: dir)
+        }
     }
 
     func toggleAutoSave() {
@@ -638,15 +727,18 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     func newFile() {
+        enterWorkspaceIfNeeded()
         currentFileURL = nil
         currentLanguage = .plainText
         isDirty = false
         textView.string = ""
         lineNumberView.invalidateLineCache()
         updateChrome()
+        window?.makeFirstResponder(textView)
     }
 
     func openFile(_ url: URL) {
+        enterWorkspaceIfNeeded()
         if editorPreviewSplitView.isHidden {
             editorPreviewSplitView.isHidden = false
             rightSplitView.adjustSubviews()
@@ -677,6 +769,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             textView.scrollToBeginningOfDocument(nil)
             textView.needsDisplay = true
             updateChrome()
+            window?.makeFirstResponder(textView)
         } catch {
             let alert = NSAlert(error: error)
             alert.runModal()
@@ -684,16 +777,35 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     func openFolder(_ url: URL) {
-        currentFolderURL = url
-        window?.title = url.lastPathComponent
-        fileTree.containerView.isHidden = false
-        fileTree.loadFolder(url)
-        quickOpenPanel.indexFolder(url)
-        positionSidebar()
-        if !terminalView.isHidden {
-            terminalView.setWorkingDirectory(url)
+        let standardized = url.standardizedFileURL
+        let isSwitchingFolder = (currentFolderURL != nil && currentFolderURL != standardized)
+        if isSwitchingFolder {
+            autoSaveWorkItem?.cancel()
+            performAutoSave()
+            currentFileURL = nil
+            currentLanguage = .plainText
+            isDirty = false
+            textView.string = ""
+            lineNumberView.invalidateLineCache()
+            if !markdownPreviewView.isHidden {
+                updateMarkdownPreview()
+            }
+            if !findBar.isHidden {
+                hideFindBar()
+            }
         }
-        updateTopOpenButtons()
+        currentFolderURL = standardized
+        RecentProjectsStore.shared.record(standardized)
+        let startedFromWelcome = !recentProjectsView.isHidden
+        enterWorkspaceIfNeeded()
+        fileTree.containerView.isHidden = false
+        fileTree.loadFolder(standardized)
+        quickOpenPanel.indexFolder(standardized)
+        positionSidebar()
+        if !terminalView.isHidden && !startedFromWelcome {
+            terminalView.setWorkingDirectory(standardized)
+        }
+        updateChrome()
     }
 
     @objc func openFileDialog() {
@@ -832,6 +944,16 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     func toggleTerminal() {
+        let wasWelcome = !recentProjectsView.isHidden
+        if wasWelcome {
+            recentProjectsView.isHidden = true
+            terminalView.isHidden = false
+            redistributeRightSplit()
+            let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
+            terminalView.ensureStarted(in: dir)
+            terminalView.focusTerminal()
+            return
+        }
         terminalView.isHidden.toggle()
         if !terminalView.isHidden {
             if !editorPreviewSplitView.isHidden {
@@ -1215,11 +1337,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     private func updateChrome() {
-        let name = currentFileURL?.lastPathComponent ?? "Untitled"
+        let name = currentFileURL?.lastPathComponent ?? currentFolderURL?.lastPathComponent ?? "Untitled"
         let dot = isDirty ? " ●" : ""
         window?.title = "\(name)\(dot) — SubLite"
         pathLabel.stringValue = name + dot
-        pathLabel.toolTip = currentFileURL?.path
+        pathLabel.toolTip = currentFileURL?.path ?? currentFolderURL?.path
         langPopup.selectItem(withTitle: currentLanguage.rawValue)
         let ext = currentFileURL?.pathExtension.lowercased()
         let isHTMLFile = (ext == "html" || ext == "htm")

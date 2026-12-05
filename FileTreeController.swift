@@ -69,10 +69,17 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     let scrollView = NSScrollView()
     let outlineView = NSOutlineView()
     private let headerLabel = NSTextField(labelWithString: "EXPLORER")
-    private let openBtn = HandCursorButton(title: "Open Folder…", target: nil, action: nil)
+    private let projectsBtn = HandCursorButton(
+        image: NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Project Manager")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)) ?? NSImage(),
+        target: nil,
+        action: nil
+    )
+    private let openBtn = HandCursorButton(title: "Open…", target: nil, action: nil)
     private var rootNode: FileNode?
     var onSelectFile: ((URL) -> Void)?
     var onOpenFolderRequested: (() -> Void)?
+    var onShowProjectManager: (() -> Void)?
     var onDropURLs: (([URL]) -> Void)? {
         didSet {
             sidebarContainer.onDropURLs = onDropURLs
@@ -100,6 +107,13 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        projectsBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20, circular: true)
+        projectsBtn.imagePosition = .imageOnly
+        projectsBtn.toolTip = "Project Manager (⌥⌘P)"
+        projectsBtn.target = self
+        projectsBtn.action = #selector(projectsClicked)
+        projectsBtn.translatesAutoresizingMaskIntoConstraints = false
+
         openBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20)
         openBtn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         openBtn.target = self
@@ -109,6 +123,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let header = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(headerLabel)
+        header.addSubview(projectsBtn)
         header.addSubview(openBtn)
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("FileColumn"))
@@ -142,11 +157,14 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             header.heightAnchor.constraint(equalToConstant: 30),
 
             headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
-            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: openBtn.leadingAnchor, constant: -6),
+            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: projectsBtn.leadingAnchor, constant: -6),
             headerLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             openBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
             openBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            projectsBtn.trailingAnchor.constraint(equalTo: openBtn.leadingAnchor, constant: -4),
+            projectsBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             scrollView.topAnchor.constraint(equalTo: header.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
@@ -157,6 +175,10 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     @objc private func openFolderClicked() {
         onOpenFolderRequested?()
+    }
+
+    @objc private func projectsClicked() {
+        onShowProjectManager?()
     }
 
     func loadFolder(_ url: URL) {

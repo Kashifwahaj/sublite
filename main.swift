@@ -1,10 +1,11 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate {
     private var windowControllers: [EditorWindowController] = []
     private var pendingURLs: [URL] = []
     private var hasFinishedLaunching = false
     private var nextCascadePoint: NSPoint = .zero
+    private let recentMenu = NSMenu(title: "Open Recent")
 
     private var activeEditorController: EditorWindowController? {
         if let keyController = NSApp.keyWindow?.windowController as? EditorWindowController {
@@ -98,26 +99,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         if folders.isEmpty {
             let controller = createWindowController()
-            controller.showWindow(nil)
             for fileURL in files {
                 controller.openFile(fileURL)
             }
+            controller.showWindow(nil)
             return
         }
 
         // Open the first folder (plus any standalone files) in the primary window
         let firstController = createWindowController()
-        firstController.showWindow(nil)
         firstController.openFolder(folders[0])
         for fileURL in files {
             firstController.openFile(fileURL)
         }
+        firstController.showWindow(nil)
 
         // Open each additional folder in its own dedicated window
         for folderURL in folders.dropFirst() {
             let controller = createWindowController()
-            controller.showWindow(nil)
             controller.openFolder(folderURL)
+            controller.showWindow(nil)
         }
     }
 
@@ -191,6 +192,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let openFolderItem = NSMenuItem(title: "Open Folder...", action: #selector(openFolderDialog), keyEquivalent: "O")
         openFolderItem.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(openFolderItem)
+        let projectManagerItem = NSMenuItem(title: "Project Manager...", action: #selector(showProjectManager), keyEquivalent: "p")
+        projectManagerItem.keyEquivalentModifierMask = [.command, .option]
+        fileMenu.addItem(projectManagerItem)
+        let openRecentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+        recentMenu.delegate = self
+        openRecentItem.submenu = recentMenu
+        fileMenu.addItem(openRecentItem)
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Auto Save", action: #selector(toggleAutoSave), keyEquivalent: "")
         fileMenu.addItem(withTitle: "Save", action: #selector(saveFile), keyEquivalent: "s")
@@ -290,7 +298,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func zoomOut() { activeEditorController?.zoomOut() }
     @objc private func resetZoom() { activeEditorController?.resetZoom() }
     @objc private func quickOpen() { activeEditorController?.showQuickOpen() }
+    @objc private func showProjectManager() {
+        let controller = activeEditorController ?? {
+            let c = createWindowController()
+            c.showWindow(nil)
+            return c
+        }()
+        controller.showProjectManager()
+    }
     @objc private func toggleAutoSave() { activeEditorController?.toggleAutoSave() }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === recentMenu else { return }
+        menu.removeAllItems()
+        let projects = RecentProjectsStore.shared.allProjects()
+        if projects.isEmpty {
+            let empty = NSMenuItem(title: "No Recent Projects", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+            return
+        }
+        for project in projects {
+            let item = NSMenuItem(
+                title: "\(project.name) — \(project.displayPath)",
+                action: #selector(openRecentProjectFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = project.url
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let clearItem = NSMenuItem(title: "Clear Recent Projects", action: #selector(clearRecentProjects), keyEquivalent: "")
+        clearItem.target = self
+        menu.addItem(clearItem)
+    }
+
+    @objc private func openRecentProjectFromMenu(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+            let alert = NSAlert()
+            alert.messageText = "Folder Not Found"
+            alert.informativeText = "“\(url.path)” no longer exists. Remove it from Recent Projects?"
+            alert.addButton(withTitle: "Remove")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn {
+                RecentProjectsStore.shared.remove(url)
+            }
+            return
+        }
+        let target = activeEditorController ?? {
+            let c = createWindowController()
+            c.showWindow(nil)
+            return c
+        }()
+        target.openFolder(url)
+        target.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func clearRecentProjects() {
+        RecentProjectsStore.shared.clear()
+    }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(toggleAutoSave) {
