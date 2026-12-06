@@ -143,6 +143,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     // MARK: - Multi-Window State & Callbacks
     var onOpenFoldersInNewWindows: (([URL]) -> Void)?
+    var onRestartWithProject: ((URL) -> Void)?
 
     var hasOpenFolder: Bool {
         return currentFolderURL != nil
@@ -526,7 +527,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             if inNewWindow {
                 self.onOpenFoldersInNewWindows?([url])
             } else {
-                self.openFolder(url)
+                self.promptProjectManagerOpenBehavior(for: url)
             }
         }
         projectManagerPanel.onOpenNewFolderRequested = { [weak self] in self?.openFolderDialog() }
@@ -834,6 +835,36 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
                 if folders.count > 1 {
                     self.onOpenFoldersInNewWindows?(Array(folders.dropFirst()))
                 }
+            default:
+                break
+            }
+        }
+
+        if let window = self.window {
+            alert.beginSheetModal(for: window, completionHandler: applyChoice)
+        } else {
+            applyChoice(alert.runModal())
+        }
+    }
+
+    private func promptProjectManagerOpenBehavior(for url: URL) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.icon = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: "Open Project")
+        alert.messageText = "Open \"\(url.lastPathComponent)\"?"
+        alert.informativeText = "Choose whether to open this project in the existing window (restarts SubLite to this project) or in a new window."
+
+        alert.addButton(withTitle: "Open in Existing Window") // .alertFirstButtonReturn (default)
+        alert.addButton(withTitle: "Open in New Window")      // .alertSecondButtonReturn
+        alert.addButton(withTitle: "Cancel")                  // .alertThirdButtonReturn
+
+        let applyChoice: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self = self else { return }
+            switch response {
+            case .alertFirstButtonReturn:
+                self.onRestartWithProject?(url)
+            case .alertSecondButtonReturn:
+                self.onOpenFoldersInNewWindows?([url])
             default:
                 break
             }

@@ -48,60 +48,57 @@ final class GlobalSearchPanel: NSView, NSTextFieldDelegate, NSTableViewDataSourc
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = Theme.sidebarBg.cgColor
-        layer?.cornerRadius = 8
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor(white: 1.0, alpha: 0.14).cgColor
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.45
-        layer?.shadowRadius = 14
-        layer?.shadowOffset = NSSize(width: 0, height: -4)
+        if #unavailable(macOS 26.0) {
+            layer?.shadowColor = NSColor.black.cgColor
+            layer?.shadowOpacity = 0.45
+            layer?.shadowRadius = 16
+            layer?.shadowOffset = NSSize(width: 0, height: -5)
+        }
         setupUI()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     private func setupUI() {
+        let content = LiquidGlassChrome.embedInGlassSurface(self, cornerRadius: 16)
+
+        let searchIcon = LiquidGlassChrome.makeSearchIcon()
+
         searchField.placeholderString = "Search text in folder (⇧⌘F)..."
         searchField.font = NSFont.systemFont(ofSize: 13)
         searchField.isBordered = false
-        searchField.drawsBackground = true
-        searchField.backgroundColor = Theme.background
-        searchField.textColor = .white
+        searchField.drawsBackground = false
+        searchField.backgroundColor = .clear
+        searchField.textColor = .labelColor
         searchField.focusRingType = .none
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
 
-        caseSensitiveBtn.bezelStyle = .rounded
-        caseSensitiveBtn.isBordered = false
-        caseSensitiveBtn.wantsLayer = true
-        caseSensitiveBtn.layer?.cornerRadius = 4
+        caseSensitiveBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 11, fixedHeight: 22)
         caseSensitiveBtn.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
         caseSensitiveBtn.toolTip = "Match Case"
         caseSensitiveBtn.target = self
         caseSensitiveBtn.action = #selector(toggleCaseSensitive)
         caseSensitiveBtn.translatesAutoresizingMaskIntoConstraints = false
+        caseSensitiveBtn.setContentHuggingPriority(.required, for: .horizontal)
         updateCaseButtonAppearance()
 
-        let searchBox = NSView()
-        searchBox.wantsLayer = true
-        searchBox.layer?.backgroundColor = Theme.background.cgColor
-        searchBox.layer?.cornerRadius = 5
-        searchBox.layer?.borderWidth = 1
-        searchBox.layer?.borderColor = NSColor(hex: 0x61AFEF, alpha: 0.65).cgColor
-        searchBox.translatesAutoresizingMaskIntoConstraints = false
+        let searchBox = LiquidGlassChrome.makeGlassSearchContainer(cornerRadius: 10)
+        searchBox.addSubview(searchIcon)
         searchBox.addSubview(searchField)
         searchBox.addSubview(caseSensitiveBtn)
 
-        statusLabel.font = NSFont.systemFont(ofSize: 10.5)
-        statusLabel.textColor = Theme.gutterText
+        statusLabel.font = NSFont.systemFont(ofSize: 11)
+        statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let separator = LiquidGlassChrome.makeSeparator()
 
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("GlobalSearchCol"))
         tableView.addTableColumn(col)
         tableView.headerView = nil
-        tableView.backgroundColor = Theme.sidebarBg
+        tableView.backgroundColor = .clear
         tableView.rowHeight = rowHeight
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
         tableView.selectionHighlightStyle = .regular
@@ -113,38 +110,45 @@ final class GlobalSearchPanel: NSView, NSTextFieldDelegate, NSTableViewDataSourc
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
+        scrollView.backgroundColor = .clear
         scrollView.borderType = .noBorder
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        addSubview(searchBox)
-        addSubview(statusLabel)
-        addSubview(scrollView)
+        content.addSubview(searchBox)
+        content.addSubview(statusLabel)
+        content.addSubview(separator)
+        content.addSubview(scrollView)
 
         heightConstraint = scrollView.heightAnchor.constraint(equalToConstant: 0)
 
         NSLayoutConstraint.activate([
-            searchBox.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            searchBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            searchBox.heightAnchor.constraint(equalToConstant: 30),
+            searchBox.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            searchBox.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+            searchBox.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+            searchBox.heightAnchor.constraint(equalToConstant: 32),
+
+            searchIcon.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 10),
+            searchIcon.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
 
             caseSensitiveBtn.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -6),
             caseSensitiveBtn.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
-            caseSensitiveBtn.widthAnchor.constraint(equalToConstant: 26),
-            caseSensitiveBtn.heightAnchor.constraint(equalToConstant: 20),
 
-            searchField.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 8),
+            searchField.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 7),
             searchField.trailingAnchor.constraint(equalTo: caseSensitiveBtn.leadingAnchor, constant: -6),
             searchField.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
 
-            statusLabel.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 5),
-            statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            statusLabel.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 6),
+            statusLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            statusLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
 
-            scrollView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 4),
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            separator.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 6),
+            separator.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+            separator.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+
+            scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 4),
+            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 6),
+            scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -6),
+            scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             heightConstraint
         ])
     }
@@ -176,12 +180,20 @@ final class GlobalSearchPanel: NSView, NSTextFieldDelegate, NSTableViewDataSourc
     }
 
     private func updateCaseButtonAppearance() {
-        if isCaseSensitive {
-            caseSensitiveBtn.layer?.backgroundColor = NSColor(hex: 0x61AFEF, alpha: 0.30).cgColor
-            caseSensitiveBtn.contentTintColor = NSColor(hex: 0x61AFEF)
+        if #available(macOS 26.0, *) {
+            caseSensitiveBtn.tintProminence = isCaseSensitive ? .primary : .none
+            caseSensitiveBtn.bezelColor = isCaseSensitive ? NSColor(hex: 0x61AFEF) : nil
+            caseSensitiveBtn.contentTintColor = isCaseSensitive ? .white : .secondaryLabelColor
         } else {
-            caseSensitiveBtn.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.06).cgColor
-            caseSensitiveBtn.contentTintColor = Theme.gutterText
+            caseSensitiveBtn.wantsLayer = true
+            caseSensitiveBtn.layer?.cornerRadius = 11
+            if isCaseSensitive {
+                caseSensitiveBtn.layer?.backgroundColor = NSColor(hex: 0x61AFEF, alpha: 0.30).cgColor
+                caseSensitiveBtn.contentTintColor = NSColor(hex: 0x61AFEF)
+            } else {
+                caseSensitiveBtn.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.06).cgColor
+                caseSensitiveBtn.contentTintColor = .secondaryLabelColor
+            }
         }
     }
 
@@ -499,7 +511,7 @@ final class GlobalSearchPanel: NSView, NSTextFieldDelegate, NSTableViewDataSourc
                 string: "  \(result.relativePath)",
                 attributes: [
                     .font: NSFont.systemFont(ofSize: 10.5),
-                    .foregroundColor: Theme.gutterText
+                    .foregroundColor: NSColor.secondaryLabelColor
                 ]
             ))
         }

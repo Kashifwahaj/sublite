@@ -151,22 +151,23 @@ final class ProjectRowView: NSTableCellView {
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
         pathLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        pathLabel.textColor = NSColor(white: 0.62, alpha: 1.0)
+        pathLabel.textColor = .secondaryLabelColor
         pathLabel.lineBreakMode = .byTruncatingMiddle
         pathLabel.translatesAutoresizingMaskIntoConstraints = false
 
         currentBadge.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
         currentBadge.textColor = NSColor(hex: 0x61AFEF)
         currentBadge.wantsLayer = true
-        currentBadge.layer?.backgroundColor = NSColor(hex: 0x61AFEF, alpha: 0.16).cgColor
-        currentBadge.layer?.cornerRadius = 4
+        currentBadge.layer?.backgroundColor = NSColor(hex: 0x61AFEF, alpha: 0.20).cgColor
+        currentBadge.layer?.cornerRadius = 8
+        currentBadge.layer?.borderWidth = 0.5
+        currentBadge.layer?.borderColor = NSColor(hex: 0x61AFEF, alpha: 0.40).cgColor
         currentBadge.alignment = .center
         currentBadge.setContentHuggingPriority(.required, for: .horizontal)
         currentBadge.translatesAutoresizingMaskIntoConstraints = false
 
         for btn in [newWindowBtn, removeBtn] {
-            btn.isBordered = false
-            btn.contentTintColor = NSColor(white: 0.72, alpha: 1.0)
+            btn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 22, circular: true)
             btn.target = self
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.isHidden = true
@@ -380,19 +381,15 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
         let listContainer = NSView()
-        listContainer.wantsLayer = true
-        listContainer.layer?.backgroundColor = NSColor(white: 0.0, alpha: 0.18).cgColor
-        listContainer.layer?.cornerRadius = 12
-        listContainer.layer?.borderWidth = 1
-        listContainer.layer?.borderColor = NSColor(white: 1.0, alpha: 0.08).cgColor
         listContainer.translatesAutoresizingMaskIntoConstraints = false
-        listContainer.addSubview(scrollView)
+        let listContent = LiquidGlassChrome.embedInGlassSurface(listContainer, cornerRadius: 16)
+        listContent.addSubview(scrollView)
 
         emptyLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-        emptyLabel.textColor = NSColor(white: 0.55, alpha: 1.0)
+        emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.alignment = .center
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        listContainer.addSubview(emptyLabel)
+        listContent.addSubview(emptyLabel)
 
         card.addSubview(iconView)
         card.addSubview(titleLabel)
@@ -439,15 +436,15 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
             listContainer.bottomAnchor.constraint(equalTo: card.bottomAnchor),
             listContainer.heightAnchor.constraint(equalToConstant: 300),
 
-            scrollView.topAnchor.constraint(equalTo: listContainer.topAnchor, constant: 6),
-            scrollView.leadingAnchor.constraint(equalTo: listContainer.leadingAnchor, constant: 6),
-            scrollView.trailingAnchor.constraint(equalTo: listContainer.trailingAnchor, constant: -6),
-            scrollView.bottomAnchor.constraint(equalTo: listContainer.bottomAnchor, constant: -6),
+            scrollView.topAnchor.constraint(equalTo: listContent.topAnchor, constant: 6),
+            scrollView.leadingAnchor.constraint(equalTo: listContent.leadingAnchor, constant: 6),
+            scrollView.trailingAnchor.constraint(equalTo: listContent.trailingAnchor, constant: -6),
+            scrollView.bottomAnchor.constraint(equalTo: listContent.bottomAnchor, constant: -6),
 
-            emptyLabel.centerXAnchor.constraint(equalTo: listContainer.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: listContainer.centerYAnchor),
-            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: listContainer.leadingAnchor, constant: 20),
-            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: listContainer.trailingAnchor, constant: -20)
+            emptyLabel.centerXAnchor.constraint(equalTo: listContent.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: listContent.centerYAnchor),
+            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: listContent.leadingAnchor, constant: 20),
+            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: listContent.trailingAnchor, constant: -20)
         ])
     }
 
@@ -481,12 +478,8 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let formContainer = NSView()
-        formContainer.wantsLayer = true
-        formContainer.layer?.backgroundColor = NSColor(white: 0.0, alpha: 0.18).cgColor
-        formContainer.layer?.cornerRadius = 12
-        formContainer.layer?.borderWidth = 1
-        formContainer.layer?.borderColor = NSColor(white: 1.0, alpha: 0.08).cgColor
         formContainer.translatesAutoresizingMaskIntoConstraints = false
+        let formContent = LiquidGlassChrome.embedInGlassSurface(formContainer, cornerRadius: 16)
 
         let playSection = makeCommandSection(
             title: "Run Command (▶)",
@@ -573,7 +566,7 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         sectionsStack.alignment = .leading
         sectionsStack.spacing = 14
         sectionsStack.translatesAutoresizingMaskIntoConstraints = false
-        formContainer.addSubview(sectionsStack)
+        formContent.addSubview(sectionsStack)
 
         let skipBtn = HandCursorButton(title: "Skip for now", target: self, action: #selector(skipOnboardingClicked))
         skipBtn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 12, fixedHeight: 28)
@@ -622,10 +615,10 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
             formContainer.leadingAnchor.constraint(equalTo: onboardingCard.leadingAnchor),
             formContainer.trailingAnchor.constraint(equalTo: onboardingCard.trailingAnchor),
 
-            sectionsStack.topAnchor.constraint(equalTo: formContainer.topAnchor, constant: 16),
-            sectionsStack.leadingAnchor.constraint(equalTo: formContainer.leadingAnchor, constant: 16),
-            sectionsStack.trailingAnchor.constraint(equalTo: formContainer.trailingAnchor, constant: -16),
-            sectionsStack.bottomAnchor.constraint(equalTo: formContainer.bottomAnchor, constant: -16),
+            sectionsStack.topAnchor.constraint(equalTo: formContent.topAnchor, constant: 16),
+            sectionsStack.leadingAnchor.constraint(equalTo: formContent.leadingAnchor, constant: 16),
+            sectionsStack.trailingAnchor.constraint(equalTo: formContent.trailingAnchor, constant: -16),
+            sectionsStack.bottomAnchor.constraint(equalTo: formContent.bottomAnchor, constant: -16),
 
             playSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
             aiSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
@@ -851,14 +844,12 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = Theme.sidebarBg.cgColor
-        layer?.cornerRadius = 10
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor(white: 1.0, alpha: 0.16).cgColor
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.5
-        layer?.shadowRadius = 18
-        layer?.shadowOffset = NSSize(width: 0, height: -6)
+        if #unavailable(macOS 26.0) {
+            layer?.shadowColor = NSColor.black.cgColor
+            layer?.shadowOpacity = 0.5
+            layer?.shadowRadius = 18
+            layer?.shadowOffset = NSSize(width: 0, height: -6)
+        }
         setupUI()
         observer = NotificationCenter.default.addObserver(
             forName: RecentProjectsStore.didChangeNotification,
@@ -877,37 +868,38 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
     }
 
     private func setupUI() {
+        let content = LiquidGlassChrome.embedInGlassSurface(self, cornerRadius: 16)
+
+        let searchIcon = LiquidGlassChrome.makeSearchIcon()
+
         searchField.placeholderString = "Switch recent project (⌥⌘P)..."
         searchField.font = NSFont.systemFont(ofSize: 13)
         searchField.isBordered = false
-        searchField.drawsBackground = true
-        searchField.backgroundColor = Theme.background
-        searchField.textColor = .white
+        searchField.drawsBackground = false
+        searchField.backgroundColor = .clear
+        searchField.textColor = .labelColor
         searchField.focusRingType = .none
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
 
-        let searchBox = NSView()
-        searchBox.wantsLayer = true
-        searchBox.layer?.backgroundColor = Theme.background.cgColor
-        searchBox.layer?.cornerRadius = 6
-        searchBox.layer?.borderWidth = 1
-        searchBox.layer?.borderColor = NSColor(hex: 0x61AFEF, alpha: 0.65).cgColor
-        searchBox.translatesAutoresizingMaskIntoConstraints = false
+        let searchBox = LiquidGlassChrome.makeGlassSearchContainer(cornerRadius: 10)
+        searchBox.addSubview(searchIcon)
         searchBox.addSubview(searchField)
 
         let openFolderBtn = HandCursorButton(title: "Open Folder…", target: self, action: #selector(openFolderClicked))
-        openFolderBtn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 11.5, fixedHeight: 26)
+        openFolderBtn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 11.5, fixedHeight: 28)
         openFolderBtn.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "Open Folder")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
         openFolderBtn.imagePosition = .imageLeading
         openFolderBtn.setContentHuggingPriority(.required, for: .horizontal)
         openFolderBtn.translatesAutoresizingMaskIntoConstraints = false
 
+        let separator = LiquidGlassChrome.makeSeparator()
+
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ProjectManagerCol"))
         tableView.addTableColumn(col)
         tableView.headerView = nil
-        tableView.backgroundColor = Theme.sidebarBg
+        tableView.backgroundColor = .clear
         tableView.rowHeight = rowHeight
         tableView.intercellSpacing = NSSize(width: 0, height: 2)
         tableView.selectionHighlightStyle = .regular
@@ -919,38 +911,47 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
+        scrollView.backgroundColor = .clear
         scrollView.borderType = .noBorder
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
         emptyLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        emptyLabel.textColor = Theme.comment
+        emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.alignment = .center
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        addSubview(searchBox)
-        addSubview(openFolderBtn)
-        addSubview(scrollView)
-        addSubview(emptyLabel)
+        content.addSubview(searchBox)
+        content.addSubview(openFolderBtn)
+        content.addSubview(separator)
+        content.addSubview(scrollView)
+        content.addSubview(emptyLabel)
 
         heightConstraint = scrollView.heightAnchor.constraint(equalToConstant: 48)
 
         NSLayoutConstraint.activate([
-            searchBox.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            searchBox.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            searchBox.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
             searchBox.trailingAnchor.constraint(equalTo: openFolderBtn.leadingAnchor, constant: -8),
-            searchBox.heightAnchor.constraint(equalToConstant: 30),
+            searchBox.heightAnchor.constraint(equalToConstant: 32),
 
-            searchField.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 8),
-            searchField.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -8),
+            searchIcon.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 10),
+            searchIcon.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
+
+            searchField.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 7),
+            searchField.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -10),
             searchField.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
 
-            openFolderBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            openFolderBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
             openFolderBtn.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 8),
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            separator.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 8),
+            separator.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+            separator.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+
+            scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 4),
+            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 6),
+            scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -6),
+            scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             heightConstraint,
 
             emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),

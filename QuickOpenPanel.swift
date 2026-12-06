@@ -45,43 +45,42 @@ final class QuickOpenPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = Theme.sidebarBg.cgColor
-        layer?.cornerRadius = 8
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor(white: 1.0, alpha: 0.14).cgColor
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.45
-        layer?.shadowRadius = 14
-        layer?.shadowOffset = NSSize(width: 0, height: -4)
+        if #unavailable(macOS 26.0) {
+            layer?.shadowColor = NSColor.black.cgColor
+            layer?.shadowOpacity = 0.45
+            layer?.shadowRadius = 16
+            layer?.shadowOffset = NSSize(width: 0, height: -5)
+        }
         setupUI()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     private func setupUI() {
+        let content = LiquidGlassChrome.embedInGlassSurface(self, cornerRadius: 16)
+
+        let searchIcon = LiquidGlassChrome.makeSearchIcon()
+
         searchField.placeholderString = "Search files by name (⌘P)..."
         searchField.font = NSFont.systemFont(ofSize: 13)
         searchField.isBordered = false
-        searchField.drawsBackground = true
-        searchField.backgroundColor = Theme.background
-        searchField.textColor = .white
+        searchField.drawsBackground = false
+        searchField.backgroundColor = .clear
+        searchField.textColor = .labelColor
         searchField.focusRingType = .none
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
 
-        let searchBox = NSView()
-        searchBox.wantsLayer = true
-        searchBox.layer?.backgroundColor = Theme.background.cgColor
-        searchBox.layer?.cornerRadius = 5
-        searchBox.layer?.borderWidth = 1
-        searchBox.layer?.borderColor = NSColor(hex: 0x61AFEF, alpha: 0.65).cgColor
-        searchBox.translatesAutoresizingMaskIntoConstraints = false
+        let searchBox = LiquidGlassChrome.makeGlassSearchContainer(cornerRadius: 10)
+        searchBox.addSubview(searchIcon)
         searchBox.addSubview(searchField)
+
+        let separator = LiquidGlassChrome.makeSeparator()
 
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("QuickOpenCol"))
         tableView.addTableColumn(col)
         tableView.headerView = nil
-        tableView.backgroundColor = Theme.sidebarBg
+        tableView.backgroundColor = .clear
         tableView.rowHeight = rowHeight
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
         tableView.selectionHighlightStyle = .regular
@@ -93,28 +92,37 @@ final class QuickOpenPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
+        scrollView.backgroundColor = .clear
         scrollView.borderType = .noBorder
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        addSubview(searchBox)
-        addSubview(scrollView)
+        content.addSubview(searchBox)
+        content.addSubview(separator)
+        content.addSubview(scrollView)
 
         heightConstraint = scrollView.heightAnchor.constraint(equalToConstant: 0)
 
         NSLayoutConstraint.activate([
-            searchBox.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            searchBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            searchBox.heightAnchor.constraint(equalToConstant: 30),
+            searchBox.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            searchBox.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+            searchBox.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+            searchBox.heightAnchor.constraint(equalToConstant: 32),
 
-            searchField.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 8),
-            searchField.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -8),
+            searchIcon.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 10),
+            searchIcon.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
+
+            searchField.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 7),
+            searchField.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -10),
             searchField.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 6),
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            separator.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 8),
+            separator.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+            separator.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+
+            scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 4),
+            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 6),
+            scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -6),
+            scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             heightConstraint
         ])
     }
@@ -327,7 +335,7 @@ final class QuickOpenPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
 
             let pathLbl = NSTextField(labelWithString: "")
             pathLbl.font = NSFont.systemFont(ofSize: 10.5)
-            pathLbl.textColor = Theme.gutterText
+            pathLbl.textColor = .secondaryLabelColor
             pathLbl.lineBreakMode = .byTruncatingHead
             pathLbl.tag = 2
             pathLbl.translatesAutoresizingMaskIntoConstraints = false

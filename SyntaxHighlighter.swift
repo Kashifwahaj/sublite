@@ -132,10 +132,36 @@ extension NSButton {
             self.contentTintColor = NSColor(white: 0.92, alpha: 1.0)
         }
         if let h = fixedHeight {
-            heightAnchor.constraint(equalToConstant: h).isActive = true
+            let hc = heightAnchor.constraint(equalToConstant: h)
+            hc.identifier = "liquidGlassHeight"
+            hc.isActive = true
             if circular {
-                widthAnchor.constraint(equalToConstant: h).isActive = true
+                let wc = widthAnchor.constraint(equalToConstant: h)
+                wc.identifier = "liquidGlassWidth"
+                wc.isActive = true
             }
+        }
+    }
+
+    /// Updates the font, height/width constraints, and optional SF Symbol size for a scaled Liquid Glass button.
+    func updateLiquidGlassSize(
+        fontSize: CGFloat,
+        fixedHeight: CGFloat,
+        circular: Bool = false,
+        symbolName: String? = nil,
+        symbolPointSize: CGFloat? = nil
+    ) {
+        self.font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
+        for constraint in constraints {
+            if constraint.identifier == "liquidGlassHeight" {
+                constraint.constant = fixedHeight
+            } else if circular && constraint.identifier == "liquidGlassWidth" {
+                constraint.constant = fixedHeight
+            }
+        }
+        if let symbolName = symbolName, let pointSize = symbolPointSize {
+            self.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: self.toolTip)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium))
         }
     }
 }
@@ -179,6 +205,86 @@ enum LiquidGlassChrome {
             ])
             return box
         }
+    }
+
+    /// Embeds a Liquid Glass surface (`NSGlassEffectView` on macOS 26+, `NSVisualEffectView` fallback
+    /// on earlier releases) inside `host` and returns the content container view for subviews.
+    static func embedInGlassSurface(_ host: NSView, cornerRadius: CGFloat = 16) -> NSView {
+        let content = NSView()
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            glass.cornerRadius = cornerRadius
+            glass.contentView = content
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            host.addSubview(glass)
+            NSLayoutConstraint.activate([
+                glass.topAnchor.constraint(equalTo: host.topAnchor),
+                glass.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                glass.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+                glass.bottomAnchor.constraint(equalTo: host.bottomAnchor)
+            ])
+        } else {
+            let vibrancy = NSVisualEffectView()
+            vibrancy.material = .popover
+            vibrancy.blendingMode = .withinWindow
+            vibrancy.state = .active
+            vibrancy.wantsLayer = true
+            vibrancy.layer?.cornerRadius = cornerRadius
+            vibrancy.layer?.masksToBounds = true
+            vibrancy.layer?.borderWidth = 1
+            vibrancy.layer?.borderColor = NSColor(white: 1.0, alpha: 0.14).cgColor
+            vibrancy.translatesAutoresizingMaskIntoConstraints = false
+
+            content.translatesAutoresizingMaskIntoConstraints = false
+            vibrancy.addSubview(content)
+            host.addSubview(vibrancy)
+            NSLayoutConstraint.activate([
+                vibrancy.topAnchor.constraint(equalTo: host.topAnchor),
+                vibrancy.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                vibrancy.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+                vibrancy.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+
+                content.topAnchor.constraint(equalTo: vibrancy.topAnchor),
+                content.leadingAnchor.constraint(equalTo: vibrancy.leadingAnchor),
+                content.trailingAnchor.constraint(equalTo: vibrancy.trailingAnchor),
+                content.bottomAnchor.constraint(equalTo: vibrancy.bottomAnchor)
+            ])
+        }
+        return content
+    }
+
+    /// Creates a translucent search input well suited for placement inside a Liquid Glass panel.
+    static func makeGlassSearchContainer(cornerRadius: CGFloat = 10) -> NSView {
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.08).cgColor
+        box.layer?.cornerRadius = cornerRadius
+        box.layer?.borderWidth = 0.75
+        box.layer?.borderColor = NSColor(white: 1.0, alpha: 0.14).cgColor
+        box.translatesAutoresizingMaskIntoConstraints = false
+        return box
+    }
+
+    /// Creates a subtle magnifying-glass icon for search fields inside Liquid Glass panels.
+    static func makeSearchIcon() -> NSImageView {
+        let icon = NSImageView()
+        icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12.5, weight: .medium))
+        icon.contentTintColor = .secondaryLabelColor
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        return icon
+    }
+
+    /// Creates a 1pt hairline separator for dividing sections inside Liquid Glass surfaces.
+    static func makeSeparator() -> NSView {
+        let sep = NSView()
+        sep.wantsLayer = true
+        sep.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.10).cgColor
+        sep.translatesAutoresizingMaskIntoConstraints = false
+        sep.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return sep
     }
 }
 

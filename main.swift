@@ -111,6 +111,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controller.onOpenFoldersInNewWindows = { [weak self] folderURLs in
             self?.openFoldersInNewWindows(folderURLs)
         }
+        controller.onRestartWithProject = { [weak self, weak controller] folderURL in
+            guard let self = self, let controller = controller else { return }
+            self.restartApp(switchingController: controller, toFolder: folderURL)
+        }
 
         if let window = controller.window {
             if windowControllers.isEmpty {
@@ -339,6 +343,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 session.append(entry)
             }
         }
+        relaunchApp(withSession: session)
+    }
+
+    private func restartApp(switchingController target: EditorWindowController, toFolder url: URL) {
+        let standardized = url.standardizedFileURL
+        RecentProjectsStore.shared.record(standardized)
+
+        var session: [[String: String]] = []
+        var replacedTarget = false
+        for controller in windowControllers {
+            controller.prepareForClose()
+            if controller === target {
+                session.append(["folder": standardized.path])
+                replacedTarget = true
+            } else {
+                var entry: [String: String] = [:]
+                if let folder = controller.currentFolderURL {
+                    entry["folder"] = folder.path
+                }
+                if let file = controller.currentFileURL {
+                    entry["file"] = file.path
+                }
+                if !entry.isEmpty {
+                    session.append(entry)
+                }
+            }
+        }
+        if !replacedTarget {
+            session.append(["folder": standardized.path])
+        }
+
+        relaunchApp(withSession: session)
+    }
+
+    private func relaunchApp(withSession session: [[String: String]]) {
         if session.isEmpty {
             UserDefaults.standard.removeObject(forKey: Self.reloadSessionKey)
         } else {
@@ -346,10 +385,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         UserDefaults.standard.synchronize()
 
-        let bundlePath = Bundle.main.bundleURL.path
+        let bundleURL = Bundle.main.bundleURL
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        task.arguments = ["-n", bundlePath]
+        if bundleURL.pathExtension == "app" {
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            task.arguments = ["-n", bundleURL.path]
+        } else if let execURL = Bundle.main.executableURL {
+            task.executableURL = execURL
+        }
         try? task.run()
         NSApplication.shared.terminate(nil)
     }
@@ -440,9 +483,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             c.showWindow(nil)
             return c
         }()
-        target.openFolder(url)
         target.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        target.handleIncomingFolders([url])
     }
 
     @objc private func clearRecentProjects() {

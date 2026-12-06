@@ -63,11 +63,20 @@ private final class SidebarDropContainerView: NSView {
     }
 }
 
+private final class SidebarHeaderView: NSView {
+    var onClick: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        onClick?()
+    }
+}
+
 final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     private let sidebarContainer = SidebarDropContainerView()
     var containerView: NSView { sidebarContainer }
     let scrollView = NSScrollView()
     let outlineView = NSOutlineView()
+    private var headerHeightConstraint: NSLayoutConstraint!
     private let headerLabel = NSTextField(labelWithString: "EXPLORER")
     private let searchBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search in Folder")?
@@ -171,7 +180,11 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         openBtn.action = #selector(openFolderClicked)
         openBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        let header = NSView()
+        let header = SidebarHeaderView()
+        header.onClick = { [weak self] in
+            guard let self = self else { return }
+            self.outlineView.window?.makeFirstResponder(self.outlineView)
+        }
         header.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(headerLabel)
         header.addSubview(searchBtn)
@@ -207,11 +220,12 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         sidebarContainer.addSubview(header)
         sidebarContainer.addSubview(scrollView)
 
+        headerHeightConstraint = header.heightAnchor.constraint(equalToConstant: 30)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
             header.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: 30),
+            headerHeightConstraint,
 
             headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
             headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: searchBtn.leadingAnchor, constant: -6),
@@ -234,6 +248,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             scrollView.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
         ])
+        updateHeaderScale()
     }
 
     @objc private func openFolderClicked() {
@@ -259,6 +274,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     @objc private func refreshClicked() {
+        outlineView.window?.makeFirstResponder(outlineView)
         refreshFolder()
     }
 
@@ -407,6 +423,34 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         setFontSize(Self.defaultFontSize)
     }
 
+    private func updateHeaderScale() {
+        let scale = min(2.0, max(0.85, fontSize / Self.defaultFontSize))
+        let buttonHeight = round(20 * scale)
+        let buttonFontSize = (10.5 * scale * 2).rounded() / 2
+        let symbolPointSize = (10 * scale * 2).rounded() / 2
+        let labelFontSize = (10 * scale * 2).rounded() / 2
+        headerHeightConstraint.constant = max(26, buttonHeight + 10)
+        headerLabel.font = NSFont.systemFont(ofSize: labelFontSize, weight: .semibold)
+        for (btn, symbol) in [
+            (searchBtn, "magnifyingglass"),
+            (refreshBtn, "arrow.clockwise"),
+            (projectsBtn, "square.grid.2x2")
+        ] {
+            btn.updateLiquidGlassSize(
+                fontSize: buttonFontSize,
+                fixedHeight: buttonHeight,
+                circular: true,
+                symbolName: symbol,
+                symbolPointSize: symbolPointSize
+            )
+        }
+        openBtn.updateLiquidGlassSize(
+            fontSize: buttonFontSize,
+            fixedHeight: buttonHeight,
+            circular: false
+        )
+    }
+
     func setFontSize(_ newSize: CGFloat) {
         let clamped = min(36, max(9, newSize))
         guard clamped != fontSize else { return }
@@ -422,6 +466,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         if count > 0 {
             outlineView.noteHeightOfRows(withIndexesChanged: IndexSet(0..<count))
         }
+        updateHeaderScale()
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {

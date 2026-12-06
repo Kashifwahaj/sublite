@@ -15,14 +15,22 @@ final class FindReplaceBar: NSView, NSTextFieldDelegate {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.backgroundColor = Theme.sidebarBg.cgColor
         setupUI()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     private func setupUI() {
+        let vibrancy = NSVisualEffectView()
+        vibrancy.material = .headerView
+        vibrancy.blendingMode = .behindWindow
+        vibrancy.state = .active
+        vibrancy.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(vibrancy)
+
+        let topBorder = LiquidGlassChrome.makeSeparator()
+        addSubview(topBorder)
+
         findField.placeholderString = "Find..."
         findField.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         findField.delegate = self
@@ -32,7 +40,7 @@ final class FindReplaceBar: NSView, NSTextFieldDelegate {
         replaceField.delegate = self
 
         countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        countLabel.textColor = Theme.gutterText
+        countLabel.textColor = .secondaryLabelColor
         countLabel.alignment = .right
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -62,6 +70,15 @@ final class FindReplaceBar: NSView, NSTextFieldDelegate {
         addSubview(mainStack)
 
         NSLayoutConstraint.activate([
+            vibrancy.topAnchor.constraint(equalTo: topAnchor),
+            vibrancy.leadingAnchor.constraint(equalTo: leadingAnchor),
+            vibrancy.trailingAnchor.constraint(equalTo: trailingAnchor),
+            vibrancy.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            topBorder.topAnchor.constraint(equalTo: topAnchor),
+            topBorder.leadingAnchor.constraint(equalTo: leadingAnchor),
+            topBorder.trailingAnchor.constraint(equalTo: trailingAnchor),
+
             mainStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             mainStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             mainStack.topAnchor.constraint(equalTo: topAnchor, constant: 6),

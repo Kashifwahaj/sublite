@@ -12,12 +12,14 @@ final class TerminalHeaderView: NSView {
     var onDragStart: ((NSEvent) -> Void)?
     var onDragMoved: ((NSEvent) -> Void)?
     var onDragEnded: ((NSEvent) -> Void)?
+    var onClick: (() -> Void)?
     private var isDraggingPanel = false
     private var downPoint: NSPoint = .zero
 
     override func mouseDown(with event: NSEvent) {
         downPoint = event.locationInWindow
         isDraggingPanel = false
+        onClick?()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -1128,10 +1130,13 @@ final class DragGripView: NSImageView {
 
 final class TerminalView: NSView {
     private let header = TerminalHeaderView()
+    private var headerHeightConstraint: NSLayoutConstraint!
     private let grip = DragGripView(tooltip: "Drag Terminal to Reposition")
     private let tabsStack = NSStackView()
     private let controlsStack = NSStackView()
     private let contentHost = NSView()
+    private var headerSymbolButtons: [(button: HandCursorButton, symbol: String)] = []
+    private var headerTextButtons: [HandCursorButton] = []
     private var playBtn: HandCursorButton!
     private var agentBtn: HandCursorButton!
     private var liveBtn: HandCursorButton!
@@ -1336,6 +1341,7 @@ final class TerminalView: NSView {
 
     private func setupUI() {
         header.translatesAutoresizingMaskIntoConstraints = false
+        header.onClick = { [weak self] in self?.focusTerminal() }
 
         grip.translatesAutoresizingMaskIntoConstraints = false
         grip.onDragMoved = { [weak self] event in self?.header.onDragMoved?(event) }
@@ -1445,11 +1451,12 @@ final class TerminalView: NSView {
         addSubview(contentHost)
         addSubview(header)
 
+        headerHeightConstraint = header.heightAnchor.constraint(equalToConstant: 30)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: 30),
+            headerHeightConstraint,
 
             grip.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
             grip.centerYAnchor.constraint(equalTo: header.centerYAnchor),
@@ -1483,6 +1490,7 @@ final class TerminalView: NSView {
         ])
 
         updateVoiceControlsUI()
+        updateHeaderScale()
     }
 
     private func makeHeaderButton(_ title: String, action: Selector, tooltip: String) -> HandCursorButton {
@@ -1490,6 +1498,7 @@ final class TerminalView: NSView {
         btn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20)
         btn.toolTip = tooltip
         btn.translatesAutoresizingMaskIntoConstraints = false
+        headerTextButtons.append(btn)
         return btn
     }
 
@@ -1500,6 +1509,7 @@ final class TerminalView: NSView {
         btn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20, circular: true)
         btn.toolTip = tooltip
         btn.translatesAutoresizingMaskIntoConstraints = false
+        headerSymbolButtons.append((btn, symbolName))
         return btn
     }
 
@@ -1782,6 +1792,38 @@ final class TerminalView: NSView {
         setFontSize(Self.defaultFontSize)
     }
 
+    private var headerScale: CGFloat {
+        min(2.0, max(0.85, fontSize / Self.defaultFontSize))
+    }
+
+    private func updateHeaderScale() {
+        let scale = headerScale
+        let buttonHeight = round(20 * scale)
+        let buttonFontSize = (10.5 * scale * 2).rounded() / 2
+        let symbolPointSize = (10 * scale * 2).rounded() / 2
+        headerHeightConstraint.constant = max(26, buttonHeight + 10)
+        for entry in headerSymbolButtons {
+            entry.button.updateLiquidGlassSize(
+                fontSize: buttonFontSize,
+                fixedHeight: buttonHeight,
+                circular: true,
+                symbolName: entry.symbol,
+                symbolPointSize: symbolPointSize
+            )
+        }
+        for btn in headerTextButtons {
+            btn.updateLiquidGlassSize(
+                fontSize: buttonFontSize,
+                fixedHeight: buttonHeight,
+                circular: false
+            )
+        }
+        for case let tabBtn as NSButton in tabsStack.arrangedSubviews {
+            let isActive = tabBtn.tag == activeSessionIndex
+            tabBtn.font = NSFont.monospacedSystemFont(ofSize: buttonFontSize, weight: isActive ? .semibold : .regular)
+        }
+    }
+
     func setFontSize(_ newSize: CGFloat) {
         let clamped = min(36, max(9, newSize))
         guard clamped != fontSize else { return }
@@ -1790,6 +1832,7 @@ final class TerminalView: NSView {
         for session in sessions {
             session.canvas.setFontSize(clamped)
         }
+        updateHeaderScale()
     }
 
     @discardableResult
@@ -1834,12 +1877,13 @@ final class TerminalView: NSView {
             tabsStack.removeArrangedSubview(v)
             v.removeFromSuperview()
         }
+        let tabFontSize = (10.5 * headerScale * 2).rounded() / 2
         for (idx, session) in sessions.enumerated() {
             let isActive = (idx == activeSessionIndex)
             let btn = HandCursorButton(title: " \(session.title) ", target: self, action: #selector(tabClicked(_:)))
             btn.tag = idx
             btn.isBordered = false
-            btn.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: isActive ? .semibold : .regular)
+            btn.font = NSFont.monospacedSystemFont(ofSize: tabFontSize, weight: isActive ? .semibold : .regular)
             btn.contentTintColor = isActive ? NSColor.white : Theme.gutterText
             tabsStack.addArrangedSubview(btn)
         }
@@ -1975,6 +2019,7 @@ final class TerminalView: NSView {
         guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return }
         sessions[activeSessionIndex].canvas.clearAll()
         sessions[activeSessionIndex].write(Data([0x0C]))
+        focusTerminal()
     }
 
     @objc private func closeClicked() {
