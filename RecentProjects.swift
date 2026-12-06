@@ -63,17 +63,28 @@ final class RecentProjectsStore {
             list.removeLast(list.count - maxEntries)
         }
         saveRaw(list)
+        NSDocumentController.shared.noteNewRecentDocumentURL(standardized)
     }
 
     func remove(_ folderURL: URL) {
         let standardized = folderURL.standardizedFileURL
         let updated = loadRaw().filter { URL(fileURLWithPath: $0.path).standardizedFileURL != standardized }
         saveRaw(updated)
+        syncSystemRecentDocuments()
     }
 
     func clear() {
         UserDefaults.standard.removeObject(forKey: defaultsKey)
+        NSDocumentController.shared.clearRecentDocuments(nil)
         NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+    }
+
+    func syncSystemRecentDocuments() {
+        let existing = allProjects().filter { $0.exists }
+        NSDocumentController.shared.clearRecentDocuments(nil)
+        for project in existing.reversed() {
+            NSDocumentController.shared.noteNewRecentDocumentURL(project.url)
+        }
     }
 
     private func loadRaw() -> [StoredEntry] {

@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenus()
+        RecentProjectsStore.shared.syncSystemRecentDocuments()
         hasFinishedLaunching = true
 
         let cliURLs = CommandLine.arguments.dropFirst()
@@ -69,6 +70,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return true
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu(title: "Dock")
+        let projects = RecentProjectsStore.shared.allProjects().filter { $0.exists }
+        if !projects.isEmpty {
+            let header = NSMenuItem(title: "Recent Projects", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            for project in projects.prefix(10) {
+                let item = NSMenuItem(
+                    title: project.name,
+                    action: #selector(openRecentProjectFromMenu(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = project.url
+                item.toolTip = project.displayPath
+                menu.addItem(item)
+            }
+        }
+        return menu
     }
 
     // MARK: - Window Management
