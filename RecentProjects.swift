@@ -273,6 +273,14 @@ final class ProjectRowView: NSTableCellView {
 
 /// Start / Welcome view shown instead of the blank editor screen when launched without a folder or file.
 final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    private static let hasCompletedOnboardingKey = "SubLite.HasCompletedCommandOnboarding"
+
+    private let welcomeCard = NSView()
+    private let onboardingCard = NSView()
+    private let playCommandField = NSTextField()
+    private let aiCommandField = NSTextField()
+    private let micCommandField = NSTextField()
+
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
     private let emptyLabel = NSTextField(labelWithString: "No recent projects yet. Open or drag a folder anywhere to start.")
@@ -291,6 +299,8 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         wantsLayer = true
         layer?.backgroundColor = Theme.background.cgColor
         setupUI()
+        setupOnboardingUI()
+        updateOnboardingVisibility()
         reloadProjects()
         observer = NotificationCenter.default.addObserver(
             forName: RecentProjectsStore.didChangeNotification,
@@ -308,7 +318,7 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
     }
 
     private func setupUI() {
-        let card = NSView()
+        let card = welcomeCard
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
 
@@ -330,8 +340,9 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         let openFolderBtn = makeActionButton("Open Folder…", symbol: "folder", action: #selector(openFolderClicked))
         let openFileBtn = makeActionButton("Open File…", symbol: "doc", action: #selector(openFileClicked))
         let newFileBtn = makeActionButton("New File", symbol: "doc.badge.plus", action: #selector(newFileClicked))
+        let commandsBtn = makeActionButton("Commands…", symbol: "terminal", action: #selector(showCommandSetupClicked))
 
-        let actionsStack = NSStackView(views: [openFolderBtn, openFileBtn, newFileBtn])
+        let actionsStack = NSStackView(views: [openFolderBtn, openFileBtn, newFileBtn, commandsBtn])
         actionsStack.orientation = .horizontal
         actionsStack.spacing = 10
         actionsStack.translatesAutoresizingMaskIntoConstraints = false
@@ -445,6 +456,257 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         btn.imagePosition = .imageLeading
         btn.translatesAutoresizingMaskIntoConstraints = false
         return btn
+    }
+
+    private func setupOnboardingUI() {
+        onboardingCard.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(onboardingCard)
+
+        let iconView = NSImageView()
+        iconView.image = NSApp.applicationIconImage ?? NSImage(systemSymbolName: "chevron.left.forwardslash.chevron.right", accessibilityDescription: "SubLite")
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLabel = NSTextField(labelWithString: "Welcome to SubLite")
+        titleLabel.font = NSFont.systemFont(ofSize: 24, weight: .semibold)
+        titleLabel.textColor = .white
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let subtitleLabel = NSTextField(labelWithString: "Set up your terminal shortcut commands (right-click any toolbar icon later to edit)")
+        subtitleLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
+        subtitleLabel.textColor = NSColor(white: 0.65, alpha: 1.0)
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let formContainer = NSView()
+        formContainer.wantsLayer = true
+        formContainer.layer?.backgroundColor = NSColor(white: 0.0, alpha: 0.18).cgColor
+        formContainer.layer?.cornerRadius = 12
+        formContainer.layer?.borderWidth = 1
+        formContainer.layer?.borderColor = NSColor(white: 1.0, alpha: 0.08).cgColor
+        formContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        let playSection = makeCommandSection(
+            title: "Run Command (▶)",
+            field: playCommandField,
+            placeholder: "e.g. npm run dev",
+            suggestionRows: [
+                [
+                    ("npm run dev", "npm run dev"),
+                    ("mvn spring-boot:run", "mvn spring-boot:run"),
+                    ("python3 main.py", "python3 main.py"),
+                    ("swift run", "swift run")
+                ],
+                [
+                    ("javac Main.java && java Main", "javac Main.java && java Main")
+                ]
+            ],
+            suggestionAction: #selector(applyPlaySuggestion(_:))
+        )
+
+        let aiSection = makeCommandSection(
+            title: "AI Command (✨)",
+            field: aiCommandField,
+            placeholder: "e.g. claude or agy init",
+            suggestionRows: [
+                [
+                    ("Claude: claude", "claude"),
+                    ("Antigravity: agy init", "agy init")
+                ]
+            ],
+            suggestionAction: #selector(applyAISuggestion(_:))
+        )
+
+        let micSection = makeCommandSection(
+            title: "Mic Command (🎤 — ⌘⇧V)",
+            field: micCommandField,
+            placeholder: "e.g. /voice or /voice dictate",
+            suggestionRows: [
+                [
+                    ("Claude: /voice", "/voice"),
+                    ("Antigravity: /voice dictate", "/voice dictate")
+                ]
+            ],
+            suggestionAction: #selector(applyMicSuggestion(_:))
+        )
+
+        let sectionsStack = NSStackView(views: [playSection, aiSection, micSection])
+        sectionsStack.orientation = .vertical
+        sectionsStack.alignment = .leading
+        sectionsStack.spacing = 14
+        sectionsStack.translatesAutoresizingMaskIntoConstraints = false
+        formContainer.addSubview(sectionsStack)
+
+        let skipBtn = HandCursorButton(title: "Skip for now", target: self, action: #selector(skipOnboardingClicked))
+        skipBtn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 12, fixedHeight: 28)
+        skipBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let saveBtn = HandCursorButton(title: "Save & Continue", target: self, action: #selector(saveOnboardingClicked))
+        saveBtn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 12, fixedHeight: 28)
+        saveBtn.keyEquivalent = "\r"
+        saveBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let footerStack = NSStackView(views: [skipBtn, saveBtn])
+        footerStack.orientation = .horizontal
+        footerStack.spacing = 10
+        footerStack.translatesAutoresizingMaskIntoConstraints = false
+
+        onboardingCard.addSubview(iconView)
+        onboardingCard.addSubview(titleLabel)
+        onboardingCard.addSubview(subtitleLabel)
+        onboardingCard.addSubview(formContainer)
+        onboardingCard.addSubview(footerStack)
+
+        let cardWidth = onboardingCard.widthAnchor.constraint(equalToConstant: 560)
+        cardWidth.priority = .defaultHigh
+
+        NSLayoutConstraint.activate([
+            onboardingCard.centerXAnchor.constraint(equalTo: centerXAnchor),
+            onboardingCard.centerYAnchor.constraint(equalTo: centerYAnchor),
+            cardWidth,
+            onboardingCard.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -60),
+            onboardingCard.widthAnchor.constraint(greaterThanOrEqualToConstant: 360),
+            onboardingCard.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor, constant: -40),
+
+            iconView.topAnchor.constraint(equalTo: onboardingCard.topAnchor),
+            iconView.leadingAnchor.constraint(equalTo: onboardingCard.leadingAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 44),
+            iconView.heightAnchor.constraint(equalToConstant: 44),
+
+            titleLabel.topAnchor.constraint(equalTo: iconView.topAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
+
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+            subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: onboardingCard.trailingAnchor),
+
+            formContainer.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 18),
+            formContainer.leadingAnchor.constraint(equalTo: onboardingCard.leadingAnchor),
+            formContainer.trailingAnchor.constraint(equalTo: onboardingCard.trailingAnchor),
+
+            sectionsStack.topAnchor.constraint(equalTo: formContainer.topAnchor, constant: 16),
+            sectionsStack.leadingAnchor.constraint(equalTo: formContainer.leadingAnchor, constant: 16),
+            sectionsStack.trailingAnchor.constraint(equalTo: formContainer.trailingAnchor, constant: -16),
+            sectionsStack.bottomAnchor.constraint(equalTo: formContainer.bottomAnchor, constant: -16),
+
+            playSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
+            aiSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
+            micSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
+
+            footerStack.topAnchor.constraint(equalTo: formContainer.bottomAnchor, constant: 14),
+            footerStack.trailingAnchor.constraint(equalTo: onboardingCard.trailingAnchor),
+            footerStack.bottomAnchor.constraint(equalTo: onboardingCard.bottomAnchor)
+        ])
+    }
+
+    private func makeCommandSection(
+        title: String,
+        field: NSTextField,
+        placeholder: String,
+        suggestionRows: [[(label: String, command: String)]],
+        suggestionAction: Selector
+    ) -> NSView {
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let label = NSTextField(labelWithString: title)
+        label.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        label.textColor = .white
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        field.placeholderString = placeholder
+        field.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.focusRingType = .exterior
+        field.translatesAutoresizingMaskIntoConstraints = false
+
+        let rowsStack = NSStackView()
+        rowsStack.orientation = .vertical
+        rowsStack.alignment = .leading
+        rowsStack.spacing = 6
+        rowsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        for row in suggestionRows {
+            let rowStack = NSStackView()
+            rowStack.orientation = .horizontal
+            rowStack.spacing = 6
+            for item in row {
+                let btn = HandCursorButton(title: item.label, target: self, action: suggestionAction)
+                btn.identifier = NSUserInterfaceItemIdentifier(item.command)
+                btn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 22)
+                rowStack.addArrangedSubview(btn)
+            }
+            rowsStack.addArrangedSubview(rowStack)
+        }
+
+        container.addSubview(label)
+        container.addSubview(field)
+        container.addSubview(rowsStack)
+
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: container.topAnchor),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+
+            field.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 5),
+            field.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            field.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+
+            rowsStack.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 6),
+            rowsStack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            rowsStack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor),
+            rowsStack.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+        return container
+    }
+
+    private func updateOnboardingVisibility() {
+        let completed = UserDefaults.standard.bool(forKey: Self.hasCompletedOnboardingKey)
+        showOnboarding(!completed)
+    }
+
+    private func showOnboarding(_ show: Bool) {
+        if show {
+            playCommandField.stringValue = TerminalView.terminalPlayCommand
+            aiCommandField.stringValue = TerminalView.terminalShortcutCommand
+            micCommandField.stringValue = TerminalView.terminalMicCommand
+        }
+        onboardingCard.isHidden = !show
+        welcomeCard.isHidden = show
+    }
+
+    @objc private func showCommandSetupClicked() {
+        showOnboarding(true)
+    }
+
+    @objc private func applyPlaySuggestion(_ sender: NSButton) {
+        if let cmd = sender.identifier?.rawValue {
+            playCommandField.stringValue = cmd
+        }
+    }
+
+    @objc private func applyAISuggestion(_ sender: NSButton) {
+        if let cmd = sender.identifier?.rawValue {
+            aiCommandField.stringValue = cmd
+        }
+    }
+
+    @objc private func applyMicSuggestion(_ sender: NSButton) {
+        if let cmd = sender.identifier?.rawValue {
+            micCommandField.stringValue = cmd
+        }
+    }
+
+    @objc private func skipOnboardingClicked() {
+        UserDefaults.standard.set(true, forKey: Self.hasCompletedOnboardingKey)
+        showOnboarding(false)
+    }
+
+    @objc private func saveOnboardingClicked() {
+        TerminalView.terminalPlayCommand = playCommandField.stringValue
+        TerminalView.terminalShortcutCommand = aiCommandField.stringValue
+        TerminalView.terminalMicCommand = micCommandField.stringValue
+        UserDefaults.standard.set(true, forKey: Self.hasCompletedOnboardingKey)
+        showOnboarding(false)
     }
 
     func reloadProjects() {

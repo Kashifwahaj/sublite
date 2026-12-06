@@ -63,7 +63,7 @@ private final class SidebarDropContainerView: NSView {
     }
 }
 
-final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     private let sidebarContainer = SidebarDropContainerView()
     var containerView: NSView { sidebarContainer }
     let scrollView = NSScrollView()
@@ -113,6 +113,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     var onOpenFolderRequested: (() -> Void)?
     var onShowGlobalSearch: (() -> Void)?
     var onShowProjectManager: (() -> Void)?
+    var onOpenInTerminal: ((URL) -> Void)?
     var onDropURLs: (([URL]) -> Void)? {
         didSet {
             sidebarContainer.onDropURLs = onDropURLs
@@ -192,6 +193,10 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         outlineView.target = self
         outlineView.action = #selector(rowClicked)
         outlineView.registerForDraggedTypes([.fileURL])
+
+        let contextMenu = NSMenu()
+        contextMenu.delegate = self
+        outlineView.menu = contextMenu
 
         scrollView.documentView = outlineView
         scrollView.hasVerticalScroller = true
@@ -305,6 +310,39 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         } else {
             onSelectFile?(node.url)
         }
+    }
+
+    // MARK: - Context Menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = outlineView.clickedRow
+        guard row >= 0, let node = outlineView.item(atRow: row) as? FileNode else { return }
+
+        let finderItem = NSMenuItem(title: "Open in Finder", action: #selector(openInFinderFromMenu(_:)), keyEquivalent: "")
+        finderItem.target = self
+        finderItem.representedObject = node
+        menu.addItem(finderItem)
+
+        let terminalItem = NSMenuItem(title: "Open in Terminal", action: #selector(openInTerminalFromMenu(_:)), keyEquivalent: "")
+        terminalItem.target = self
+        terminalItem.representedObject = node
+        menu.addItem(terminalItem)
+    }
+
+    @objc private func openInFinderFromMenu(_ sender: NSMenuItem) {
+        guard let node = sender.representedObject as? FileNode else { return }
+        if node.isDirectory {
+            NSWorkspace.shared.open(node.url)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([node.url])
+        }
+    }
+
+    @objc private func openInTerminalFromMenu(_ sender: NSMenuItem) {
+        guard let node = sender.representedObject as? FileNode else { return }
+        let folderURL = node.isDirectory ? node.url : node.url.deletingLastPathComponent()
+        onOpenInTerminal?(folderURL)
     }
 
     // MARK: - NSOutlineViewDataSource Drag & Drop

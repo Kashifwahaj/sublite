@@ -390,6 +390,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         fileTree.onOpenFolderRequested = { [weak self] in self?.openFolderDialog() }
         fileTree.onShowGlobalSearch = { [weak self] in self?.showGlobalSearch() }
         fileTree.onShowProjectManager = { [weak self] in self?.showProjectManager() }
+        fileTree.onOpenInTerminal = { [weak self] folderURL in self?.openTerminal(in: folderURL) }
         fileTree.onDropURLs = { [weak self] urls in self?.handleIncomingURLs(urls) }
         splitView.isVertical = true
         splitView.dividerStyle = .thin
@@ -1145,6 +1146,23 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
     }
 
+    func openTerminal(in directory: URL) {
+        if !recentProjectsView.isHidden {
+            recentProjectsView.isHidden = true
+            terminalView.isHidden = false
+            redistributeRightSplit()
+        } else if terminalView.isHidden {
+            terminalView.isHidden = false
+            if !editorPreviewSplitView.isHidden {
+                positionTerminalHalf()
+            } else {
+                refreshRightSplitLayout()
+            }
+        }
+        terminalView.openSession(in: directory)
+        terminalView.focusTerminal()
+    }
+
     func triggerVoiceDictate() {
         if terminalView.isHidden {
             toggleTerminal()
@@ -1153,7 +1171,12 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             terminalView.ensureStarted(in: dir)
             terminalView.focusTerminal()
         }
-        terminalView.sendInput("\(TerminalView.terminalMicCommand)\r")
+        let cmd = TerminalView.terminalMicCommand
+        if cmd.isEmpty {
+            terminalView.showMicCommandEditor()
+        } else {
+            terminalView.sendInput("\(cmd)\r")
+        }
     }
 
     func toggleTerminalDock() {

@@ -1134,52 +1134,57 @@ final class TerminalView: NSView {
     private static let fontSizeKey = "SubLite.TerminalFontSize"
     private static let defaultFontSize: CGFloat = 12.5
     private static let terminalShortcutCommandKey = "SubLite.TerminalShortcutCommand"
-    private static let defaultTerminalShortcutCommand = "agy init"
     private static let terminalShortcutDidChangeNotification = Notification.Name("SubLite.TerminalShortcutCommandDidChange")
     private static let terminalPlayCommandKey = "SubLite.TerminalPlayCommand"
     private static let terminalPlayDidChangeNotification = Notification.Name("SubLite.TerminalPlayCommandDidChange")
     private static let terminalMicCommandKey = "SubLite.TerminalMicCommand"
-    private static let defaultTerminalMicCommand = "/voice dictate"
     private static let terminalMicDidChangeNotification = Notification.Name("SubLite.TerminalMicCommandDidChange")
 
     static var terminalMicCommand: String {
         get {
-            let stored = UserDefaults.standard.string(forKey: terminalMicCommandKey)?
+            UserDefaults.standard.string(forKey: terminalMicCommandKey)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return stored.isEmpty ? defaultTerminalMicCommand : stored
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            UserDefaults.standard.set(trimmed, forKey: terminalMicCommandKey)
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: terminalMicCommandKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: terminalMicCommandKey)
+            }
             NotificationCenter.default.post(name: terminalMicDidChangeNotification, object: nil)
         }
     }
 
-    private var terminalShortcutCommand: String {
+    static var terminalShortcutCommand: String {
         get {
-            let stored = UserDefaults.standard.string(forKey: Self.terminalShortcutCommandKey)?
+            UserDefaults.standard.string(forKey: terminalShortcutCommandKey)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return stored.isEmpty ? Self.defaultTerminalShortcutCommand : stored
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            UserDefaults.standard.set(trimmed, forKey: Self.terminalShortcutCommandKey)
-            NotificationCenter.default.post(name: Self.terminalShortcutDidChangeNotification, object: nil)
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: terminalShortcutCommandKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: terminalShortcutCommandKey)
+            }
+            NotificationCenter.default.post(name: terminalShortcutDidChangeNotification, object: nil)
         }
     }
 
-    private var terminalPlayCommand: String {
+    static var terminalPlayCommand: String {
         get {
-            UserDefaults.standard.string(forKey: Self.terminalPlayCommandKey)?
+            UserDefaults.standard.string(forKey: terminalPlayCommandKey)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            UserDefaults.standard.set(trimmed, forKey: Self.terminalPlayCommandKey)
-            NotificationCenter.default.post(name: Self.terminalPlayDidChangeNotification, object: nil)
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: terminalPlayCommandKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: terminalPlayCommandKey)
+            }
+            NotificationCenter.default.post(name: terminalPlayDidChangeNotification, object: nil)
         }
     }
 
@@ -1383,7 +1388,7 @@ final class TerminalView: NSView {
     }
 
     private func refreshPlayShortcutButton() {
-        let cmd = terminalPlayCommand
+        let cmd = Self.terminalPlayCommand
         if cmd.isEmpty {
             playBtn.toolTip = "Run Command in New Terminal (Click or Right-click to set command)"
         } else {
@@ -1392,41 +1397,49 @@ final class TerminalView: NSView {
     }
 
     private func refreshAgentShortcutButton() {
-        let cmd = terminalShortcutCommand
-        agentBtn.toolTip = "Run \"\(cmd)\" in Terminal (Right-click to change command)"
+        let cmd = Self.terminalShortcutCommand
+        if cmd.isEmpty {
+            agentBtn.toolTip = "Run AI Command in Terminal (Click or Right-click to set command)"
+        } else {
+            agentBtn.toolTip = "Run \"\(cmd)\" in Terminal (Right-click to change command)"
+        }
     }
 
     private func refreshMicShortcutButton() {
         let cmd = Self.terminalMicCommand
-        micBtn.toolTip = "Run \"\(cmd)\" in Terminal — ⌘⇧V (Right-click to change command)"
+        if cmd.isEmpty {
+            micBtn.toolTip = "Voice Command — ⌘⇧V (Click or Right-click to set command)"
+        } else {
+            micBtn.toolTip = "Run \"\(cmd)\" in Terminal — ⌘⇧V (Right-click to change command)"
+        }
     }
 
     private func showPlayCommandEditor() {
         showCommandEditor(
             title: "Run Command in New Terminal",
             placeholder: "e.g. npm run dev",
-            initialCommand: terminalPlayCommand,
+            initialCommand: Self.terminalPlayCommand,
             anchor: playBtn
-        ) { [weak self] newCommand in
-            self?.terminalPlayCommand = newCommand
+        ) { newCommand in
+            Self.terminalPlayCommand = newCommand
         }
     }
 
     private func showAgentCommandEditor() {
         showCommandEditor(
-            title: "Terminal Shortcut Command",
-            placeholder: "e.g. agy init",
-            initialCommand: terminalShortcutCommand,
+            title: "AI Shortcut Command",
+            placeholder: "e.g. claude or agy init",
+            initialCommand: Self.terminalShortcutCommand,
             anchor: agentBtn
-        ) { [weak self] newCommand in
-            self?.terminalShortcutCommand = newCommand
+        ) { newCommand in
+            Self.terminalShortcutCommand = newCommand
         }
     }
 
-    private func showMicCommandEditor() {
+    func showMicCommandEditor() {
         showCommandEditor(
             title: "Mic Shortcut Command",
-            placeholder: "e.g. /voice dictate",
+            placeholder: "e.g. /voice or /voice dictate",
             initialCommand: Self.terminalMicCommand,
             anchor: micBtn
         ) { newCommand in
@@ -1476,6 +1489,11 @@ final class TerminalView: NSView {
         if sessions.isEmpty {
             addNewSession()
         }
+    }
+
+    func openSession(in directory: URL) {
+        workingDirectory = directory
+        addNewSession()
     }
 
     func setWorkingDirectory(_ directory: URL) {
@@ -1576,7 +1594,7 @@ final class TerminalView: NSView {
     }
 
     @objc private func playShortcutClicked() {
-        let cmd = terminalPlayCommand
+        let cmd = Self.terminalPlayCommand
         guard !cmd.isEmpty else {
             showPlayCommandEditor()
             return
@@ -1587,12 +1605,22 @@ final class TerminalView: NSView {
     }
 
     @objc private func agentShortcutClicked() {
-        sendInput("\(terminalShortcutCommand)\r")
+        let cmd = Self.terminalShortcutCommand
+        guard !cmd.isEmpty else {
+            showAgentCommandEditor()
+            return
+        }
+        sendInput("\(cmd)\r")
         focusTerminal()
     }
 
     @objc private func micClicked() {
-        sendInput("\(Self.terminalMicCommand)\r")
+        let cmd = Self.terminalMicCommand
+        guard !cmd.isEmpty else {
+            showMicCommandEditor()
+            return
+        }
+        sendInput("\(cmd)\r")
         focusTerminal()
     }
 
