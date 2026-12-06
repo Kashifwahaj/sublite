@@ -113,7 +113,6 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     var onOpenFolderRequested: (() -> Void)?
     var onShowGlobalSearch: (() -> Void)?
     var onShowProjectManager: (() -> Void)?
-    var onOpenInTerminal: ((URL) -> Void)?
     var onDropURLs: (([URL]) -> Void)? {
         didSet {
             sidebarContainer.onDropURLs = onDropURLs
@@ -342,7 +341,11 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     @objc private func openInTerminalFromMenu(_ sender: NSMenuItem) {
         guard let node = sender.representedObject as? FileNode else { return }
         let folderURL = node.isDirectory ? node.url : node.url.deletingLastPathComponent()
-        onOpenInTerminal?(folderURL)
+        let terminalURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+            ?? URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.open([folderURL], withApplicationAt: terminalURL, configuration: config, completionHandler: nil)
     }
 
     // MARK: - NSOutlineViewDataSource Drag & Drop

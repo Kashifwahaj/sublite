@@ -373,7 +373,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         fileTree.onOpenFolderRequested = { [weak self] in self?.openFolderDialog() }
         fileTree.onShowGlobalSearch = { [weak self] in self?.showGlobalSearch() }
         fileTree.onShowProjectManager = { [weak self] in self?.showProjectManager() }
-        fileTree.onOpenInTerminal = { [weak self] folderURL in self?.openTerminal(in: folderURL) }
         fileTree.onDropURLs = { [weak self] urls in self?.handleIncomingURLs(urls) }
         splitView.isVertical = true
         splitView.dividerStyle = .thin

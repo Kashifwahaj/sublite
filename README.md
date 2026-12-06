@@ -13,7 +13,7 @@ SubLite was built around a few core principles:
 2. **Zero External Dependencies**  
    There are no CocoaPods, Carthage, or SwiftPM packages to fetch or maintain. Everything compiles directly with `swiftc` via a single [`build.sh`](build.sh) script using only system frameworks (`AppKit` and `WebKit`).
 3. **Built for Terminal & AI-CLI Workflows**  
-   SubLite pairs a focused editor with an interactive `zsh` PTY terminal (`⌘J`), ANSI color rendering, a dockable terminal pane, a customizable titlebar command shortcut button (right-click to set any command), and voice dictation (`⇧⌘V`) directly into the terminal.
+   SubLite pairs a focused editor with an interactive `zsh` PTY terminal (`⌘J`), ANSI color rendering, a dockable terminal pane, a customizable terminal header shortcut toolbar (Play/Run, AI CLI, Live Voice, Voice Dictate `⇧⌘V`, Mute toggle, and Stop Voice—each right-click editable), and a guided **Command Setup** onboarding screen.
 4. **Keyboard-First Speed**  
    Subsequence fuzzy Quick Open (`⌘P`), Global Text Search across the open folder (`⇧⌘F`), inline Find & Replace (`⌘F` / `⌥⌘F`), Project Manager (`⌥⌘P`), and independent font zooming let you navigate and edit without reaching for the mouse.
 5. **Small, Hackable, Self-Contained Codebase**  
@@ -27,9 +27,9 @@ SubLite was built around a few core principles:
 - **Syntax Highlighting** for Swift, JavaScript, TypeScript, HTML/XML/SVG (including embedded `<style>` and `<script>`), CSS/SCSS/LESS, JSON, Java, Markdown, and Plain Text, with manual language switching in the status bar
 - **Global Search (`⇧⌘F`)** across all text files in the open folder (with Match Case toggle, highlighted line previews, and jump-to-line/match)
 - **Quick Open (`⌘P`)** with subsequence fuzzy matching and recent-file prioritization
-- **Explorer Sidebar (`⌘B`)** with dotfile/dotfolder visibility, folder refresh, file icons, drag-and-drop support, and header shortcuts
-- **Project Manager (`⌥⌘P`)** with Recent Projects persistence and macOS Dock menu integration
-- **Integrated PTY Terminal (`⌘J`)** running `zsh` with ANSI color support, dock repositioning, multiple terminal support, voice dictation (`⇧⌘V`), and a configurable quick-run command button
+- **Explorer Sidebar (`⌘B`)** with dotfile/dotfolder visibility, folder refresh, file icons, drag-and-drop support, header shortcuts, and a right-click context menu (**Open in Finder**, **Open in Terminal**)
+- **Project Manager (`⌥⌘P`)** with Recent Projects persistence, macOS Dock menu integration, and a **Command Setup** onboarding/configuration screen (**Commands…**)
+- **Integrated PTY Terminal (`⌘J`)** running `zsh` with ANSI color support, dock repositioning, multiple terminal sessions, and a customizable header shortcut toolbar (Play/Run, AI CLI, Live Voice, Voice Dictation `⇧⌘V`, Voice Mute toggle, and Stop Voice—right-click any icon to configure its command)
 - **Live Markdown Preview** powered by `WebKit`
 - **Line Number Gutter** with `O(log N)` line-offset caching for smooth scrolling on large files
 - **Find & Replace (`⌘F` / `⌥⌘F`)** with match highlighting and case-sensitivity toggle
@@ -107,7 +107,7 @@ cp -R SubLite.app /Applications/
 ├── SyntaxHighlighter.swift      # Language detection & regex-based highlighting
 ├── MarkdownPreviewView.swift    # WebKit-based Markdown preview
 ├── TerminalView.swift           # POSIX PTY (forkpty) terminal & ANSI parser
-├── RecentProjects.swift         # Recent projects store & Project Manager UI
+├── RecentProjects.swift         # Recent projects store, Project Manager & Command Setup UI
 ├── build.sh                     # Compiles & ad-hoc signs SubLite.app
 ├── ship.sh                      # Packages SubLite.dmg and SubLite.zip
 └── info.plist                   # Bundle metadata & document type associations
