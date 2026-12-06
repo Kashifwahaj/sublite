@@ -201,6 +201,11 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         onShowProjectManager?()
     }
 
+    func isPointInProjectsButton(_ windowPoint: NSPoint) -> Bool {
+        guard !projectsBtn.isHidden, projectsBtn.window != nil else { return false }
+        return projectsBtn.convert(projectsBtn.bounds, to: nil).contains(windowPoint)
+    }
+
     @objc private func refreshClicked() {
         refreshFolder()
     }

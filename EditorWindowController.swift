@@ -144,6 +144,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         set { UserDefaults.standard.set(newValue, forKey: "SubLite.BottomBarHidden") }
     }
     private var autoSaveWorkItem: DispatchWorkItem?
+    private var overlayEventMonitor: Any?
 
     // MARK: - Multi-Window State & Callbacks
     var onOpenFoldersInNewWindows: (([URL]) -> Void)?
@@ -505,7 +506,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         quickOpenPanel.onSelectFile = { [weak self] url in self?.openFile(url) }
         quickOpenPanel.onClose = { [weak self] in
             guard let self = self else { return }
-            self.window?.makeFirstResponder(self.textView)
+            if self.recentProjectsView.isHidden {
+                self.window?.makeFirstResponder(self.textView)
+            }
         }
         root.addSubview(quickOpenPanel)
 
@@ -574,10 +577,67 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         applyBottomBarVisibility()
         splitView.adjustSubviews()
         redistributeRightSplit()
+        setupOverlayEventMonitor()
+    }
+
+    deinit {
+        if let monitor = overlayEventMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    private func setupOverlayEventMonitor() {
+        overlayEventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+        ) { [weak self] event in
+            guard let self = self, let win = self.window, event.window === win else { return event }
+            let quickOpenVisible = !self.quickOpenPanel.isHidden
+            let projectManagerVisible = !self.projectManagerPanel.isHidden
+            guard quickOpenVisible || projectManagerVisible else { return event }
+
+            if event.type == .keyDown {
+                if event.keyCode == 53 { // Escape closes active overlay regardless of focus
+                    if projectManagerVisible {
+                        self.projectManagerPanel.closeManager()
+                    }
+                    if quickOpenVisible {
+                        self.quickOpenPanel.closePalette()
+                    }
+                    return nil
+                }
+                return event
+            }
+
+            let point = event.locationInWindow
+            if projectManagerVisible {
+                let panelRect = self.projectManagerPanel.convert(self.projectManagerPanel.bounds, to: nil)
+                if !panelRect.contains(point) {
+                    let hitTopProjects = !self.topProjectsBtn.isHidden &&
+                        self.topProjectsBtn.convert(self.topProjectsBtn.bounds, to: nil).contains(point)
+                    let hitSidebarProjects = !self.fileTree.containerView.isHidden &&
+                        self.fileTree.isPointInProjectsButton(point)
+                    // Let left-click on a toggle button close via its own action instead of closing and re-opening.
+                    if !(event.type == .leftMouseDown && (hitTopProjects || hitSidebarProjects)) {
+                        self.projectManagerPanel.closeManager()
+                    }
+                }
+            }
+            if quickOpenVisible {
+                let panelRect = self.quickOpenPanel.convert(self.quickOpenPanel.bounds, to: nil)
+                if !panelRect.contains(point) {
+                    self.quickOpenPanel.closePalette()
+                }
+            }
+            return event
+        }
     }
 
     // MARK: - Lifecycle Cleanup
     func prepareForClose() {
+        if let monitor = overlayEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            overlayEventMonitor = nil
+        }
         autoSaveWorkItem?.cancel()
         performAutoSave()
         terminalView.stopAllSessions()
