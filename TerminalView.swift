@@ -244,6 +244,20 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
                 sendByte(0x0B) // Ctrl+K
                 return
             }
+            if event.keyCode == 123 {
+                scrollOffset = 0
+                selStart = nil
+                selEnd = nil
+                sendByte(0x01) // Ctrl+A (beginning of line)
+                return
+            }
+            if event.keyCode == 124 {
+                scrollOffset = 0
+                selStart = nil
+                selEnd = nil
+                sendByte(0x05) // Ctrl+E (end of line)
+                return
+            }
             if let chars = event.charactersIgnoringModifiers?.lowercased() {
                 if chars == "c" { copySelection(); return }
                 if chars == "v" { pasteToPTY(); return }
@@ -286,8 +300,20 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
         case 53: sendByte(0x1B); return
         case 126: sendString("\u{1B}[A"); return
         case 125: sendString("\u{1B}[B"); return
-        case 124: sendString("\u{1B}[C"); return
-        case 123: sendString("\u{1B}[D"); return
+        case 124:
+            if flags.contains(.option) || isTabPressed {
+                sendString("\u{1B}f")
+            } else {
+                sendString("\u{1B}[C")
+            }
+            return
+        case 123:
+            if flags.contains(.option) || isTabPressed {
+                sendString("\u{1B}b")
+            } else {
+                sendString("\u{1B}[D")
+            }
+            return
         case 115: sendString("\u{1B}[H"); return
         case 119: sendString("\u{1B}[F"); return
         case 116: sendString("\u{1B}[5~"); return

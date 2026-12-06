@@ -69,6 +69,12 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     let scrollView = NSScrollView()
     let outlineView = NSOutlineView()
     private let headerLabel = NSTextField(labelWithString: "EXPLORER")
+    private let refreshBtn = HandCursorButton(
+        image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh Explorer")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)) ?? NSImage(),
+        target: nil,
+        action: nil
+    )
     private let projectsBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Project Manager")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)) ?? NSImage(),
@@ -107,8 +113,17 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        refreshBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20, circular: true)
+        refreshBtn.imagePosition = .imageOnly
+        refreshBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        refreshBtn.toolTip = "Refresh Explorer"
+        refreshBtn.target = self
+        refreshBtn.action = #selector(refreshClicked)
+        refreshBtn.translatesAutoresizingMaskIntoConstraints = false
+
         projectsBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20, circular: true)
         projectsBtn.imagePosition = .imageOnly
+        projectsBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
         projectsBtn.toolTip = "Project Manager (⌥⌘P)"
         projectsBtn.target = self
         projectsBtn.action = #selector(projectsClicked)
@@ -123,6 +138,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let header = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(headerLabel)
+        header.addSubview(refreshBtn)
         header.addSubview(projectsBtn)
         header.addSubview(openBtn)
 
@@ -157,7 +173,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             header.heightAnchor.constraint(equalToConstant: 30),
 
             headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
-            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: projectsBtn.leadingAnchor, constant: -6),
+            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: refreshBtn.leadingAnchor, constant: -6),
             headerLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             openBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
@@ -165,6 +181,9 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
             projectsBtn.trailingAnchor.constraint(equalTo: openBtn.leadingAnchor, constant: -4),
             projectsBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            refreshBtn.trailingAnchor.constraint(equalTo: projectsBtn.leadingAnchor, constant: -4),
+            refreshBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             scrollView.topAnchor.constraint(equalTo: header.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
@@ -179,6 +198,36 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     @objc private func projectsClicked() {
         onShowProjectManager?()
+    }
+
+    @objc private func refreshClicked() {
+        refreshFolder()
+    }
+
+    func refreshFolder() {
+        guard let root = rootNode else { return }
+        var expandedURLs = Set<URL>()
+        for row in 0..<outlineView.numberOfRows {
+            if let node = outlineView.item(atRow: row) as? FileNode,
+               node.isDirectory,
+               outlineView.isItemExpanded(node) {
+                expandedURLs.insert(node.url.standardizedFileURL)
+            }
+        }
+
+        loadFolder(root.url)
+        if let newRoot = rootNode {
+            reexpandExpandedNodes(in: newRoot, expandedURLs: expandedURLs)
+        }
+    }
+
+    private func reexpandExpandedNodes(in node: FileNode, expandedURLs: Set<URL>) {
+        for child in node.children where child.isDirectory {
+            if expandedURLs.contains(child.url.standardizedFileURL) {
+                outlineView.expandItem(child)
+                reexpandExpandedNodes(in: child, expandedURLs: expandedURLs)
+            }
+        }
     }
 
     func loadFolder(_ url: URL) {
