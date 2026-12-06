@@ -288,8 +288,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var commandEditorPopover: NSPopover?
     private var shortcutObserver: NSObjectProtocol?
 
-    private var currentFileURL: URL?
-    private var currentFolderURL: URL?
+    private(set) var currentFileURL: URL?
+    private(set) var currentFolderURL: URL?
     private var currentLanguage: CodeLanguage = .plainText
     private var isDirty = false
     private var fontSize: CGFloat = {

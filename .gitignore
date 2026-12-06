@@ -1,5 +1,6 @@
 # Build artifacts
 SubLite.app/
+/main
 *.dmg
 *.zip
 dmg_stage/

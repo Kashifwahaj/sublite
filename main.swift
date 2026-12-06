@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var hasFinishedLaunching = false
     private var nextCascadePoint: NSPoint = .zero
     private let recentMenu = NSMenu(title: "Open Recent")
+    private static let reloadSessionKey = "SubLite.ReloadSession"
 
     private var activeEditorController: EditorWindowController? {
         if let keyController = NSApp.keyWindow?.windowController as? EditorWindowController {
@@ -28,9 +29,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let allURLs = pendingURLs + cliURLs
         pendingURLs.removeAll()
 
+        let reloadSession = UserDefaults.standard.array(forKey: Self.reloadSessionKey) as? [[String: String]]
+        UserDefaults.standard.removeObject(forKey: Self.reloadSessionKey)
+
         if allURLs.isEmpty {
-            let controller = createWindowController()
-            controller.showWindow(nil)
+            if let reloadSession = reloadSession, !reloadSession.isEmpty, restoreReloadSession(reloadSession) {
+                // Restored previous open projects/files after reload
+            } else {
+                let controller = createWindowController()
+                controller.showWindow(nil)
+            }
         } else {
             openInitialURLs(allURLs)
         }
@@ -172,6 +180,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return (folders, files)
     }
 
+    @discardableResult
+    private func restoreReloadSession(_ entries: [[String: String]]) -> Bool {
+        let fm = FileManager.default
+        var openedAny = false
+
+        for entry in entries {
+            let folderURL = entry["folder"].map { URL(fileURLWithPath: $0) }
+            let fileURL = entry["file"].map { URL(fileURLWithPath: $0) }
+
+            var isDir: ObjCBool = false
+            let hasValidFolder = folderURL.map { fm.fileExists(atPath: $0.path, isDirectory: &isDir) && isDir.boolValue } ?? false
+
+            var fileIsDir: ObjCBool = false
+            let hasValidFile = fileURL.map { fm.fileExists(atPath: $0.path, isDirectory: &fileIsDir) && !fileIsDir.boolValue } ?? false
+
+            guard hasValidFolder || hasValidFile else { continue }
+
+            let controller = createWindowController()
+            if hasValidFolder, let folderURL = folderURL {
+                controller.openFolder(folderURL)
+            }
+            if hasValidFile, let fileURL = fileURL {
+                controller.openFile(fileURL)
+            }
+            controller.showWindow(nil)
+            openedAny = true
+        }
+
+        return openedAny
+    }
+
     // MARK: - NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
@@ -286,6 +325,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func reloadApp() {
+        var session: [[String: String]] = []
+        for controller in windowControllers {
+            controller.prepareForClose()
+            var entry: [String: String] = [:]
+            if let folder = controller.currentFolderURL {
+                entry["folder"] = folder.path
+            }
+            if let file = controller.currentFileURL {
+                entry["file"] = file.path
+            }
+            if !entry.isEmpty {
+                session.append(entry)
+            }
+        }
+        if session.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.reloadSessionKey)
+        } else {
+            UserDefaults.standard.set(session, forKey: Self.reloadSessionKey)
+        }
+        UserDefaults.standard.synchronize()
+
         let bundlePath = Bundle.main.bundleURL.path
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
