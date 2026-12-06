@@ -27,6 +27,7 @@ enum CodeLanguage: String, CaseIterable {
     case typescript = "TypeScript"
     case json = "JSON"
     case java = "Java"
+    case swift = "Swift"
     case markdown = "Markdown"
 
     static func detect(from url: URL?) -> CodeLanguage {
@@ -38,6 +39,7 @@ enum CodeLanguage: String, CaseIterable {
         case "ts", "tsx": return .typescript
         case "json": return .json
         case "java": return .java
+        case "swift": return .swift
         case "md", "markdown", "mdown": return .markdown
         default: return .plainText
         }
@@ -240,6 +242,17 @@ final class SyntaxHighlighter {
         makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
     ]
 
+    private static let swiftRules: [Rule] = [
+        makeRule("\\b[A-Z][A-Za-z0-9_]*\\b", Theme.typeOrTag),
+        makeRule("\\b(actor|any|as|associatedtype|async|await|break|case|catch|class|continue|convenience|default|defer|deinit|do|dynamic|else|enum|extension|fallthrough|false|fileprivate|final|for|func|get|guard|if|import|in|indirect|infix|init|inout|internal|is|isolated|lazy|let|mutating|nil|nonisolated|nonmutating|open|operator|optional|override|package|postfix|precedencegroup|prefix|private|protocol|public|repeat|required|rethrows|return|self|Self|set|some|static|struct|subscript|super|switch|throw|throws|true|try|typealias|unowned|var|weak|where|while)\\b", Theme.keyword),
+        makeRule("[@#][A-Za-z_][A-Za-z0-9_]*", Theme.attribute),
+        makeRule("\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()", Theme.function, group: 1),
+        makeRule("\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)\\b", Theme.number),
+        makeRule("\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\])*\"", Theme.string),
+        makeRule("//.*", Theme.comment),
+        makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
+    ]
+
     private static let markdownRules: [Rule] = [
         makeRule("^#{1,6}\\s+.*$", Theme.function, options: [.anchorsMatchLines]),
         makeRule("^>\\s+.*$", Theme.comment, options: [.anchorsMatchLines]),
@@ -288,6 +301,7 @@ final class SyntaxHighlighter {
         case .css: rules = cssRules
         case .json: rules = jsonRules
         case .java: rules = javaRules
+        case .swift: rules = swiftRules
         case .markdown: rules = markdownRules
         case .plainText: rules = []
         }

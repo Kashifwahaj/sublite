@@ -173,12 +173,13 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     init() {
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1080, height: 700),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         win.title = "SubLite"
         win.appearance = NSAppearance(named: .darkAqua)
+        win.titlebarAppearsTransparent = true
         win.isOpaque = false
         win.backgroundColor = .clear
         win.minSize = NSSize(width: 600, height: 400)
@@ -210,6 +211,13 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let root = DropContainerView(frame: window.contentView!.bounds)
         root.onDropURLs = { [weak self] urls in self?.handleIncomingURLs(urls) }
         window.contentView = root
+
+        let titlebarVibrancy = NSVisualEffectView()
+        titlebarVibrancy.material = .sidebar
+        titlebarVibrancy.blendingMode = .behindWindow
+        titlebarVibrancy.state = .active
+        titlebarVibrancy.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(titlebarVibrancy)
 
         // Configure TextView
         textView.isRichText = false
@@ -525,26 +533,32 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let projectManagerWidth = projectManagerPanel.widthAnchor.constraint(equalToConstant: 560)
         projectManagerWidth.priority = .defaultHigh
 
+        let topContentAnchor = (window.contentLayoutGuide as? NSLayoutGuide)?.topAnchor ?? root.topAnchor
         statusBarHeightConstraint = statusBar.heightAnchor.constraint(equalToConstant: 24)
         NSLayoutConstraint.activate([
-            quickOpenPanel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            titlebarVibrancy.topAnchor.constraint(equalTo: root.topAnchor),
+            titlebarVibrancy.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            titlebarVibrancy.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            titlebarVibrancy.bottomAnchor.constraint(equalTo: topContentAnchor),
+
+            quickOpenPanel.topAnchor.constraint(equalTo: topContentAnchor, constant: 12),
             quickOpenPanel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             quickOpenWidth,
             quickOpenPanel.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
             quickOpenPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
 
-            projectManagerPanel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            projectManagerPanel.topAnchor.constraint(equalTo: topContentAnchor, constant: 12),
             projectManagerPanel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             projectManagerWidth,
             projectManagerPanel.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
             projectManagerPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: 340),
 
-            splitView.topAnchor.constraint(equalTo: root.topAnchor),
+            splitView.topAnchor.constraint(equalTo: topContentAnchor),
             splitView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             splitView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             splitView.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
 
-            recentProjectsView.topAnchor.constraint(equalTo: root.topAnchor),
+            recentProjectsView.topAnchor.constraint(equalTo: topContentAnchor),
             recentProjectsView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             recentProjectsView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             recentProjectsView.bottomAnchor.constraint(equalTo: statusBar.topAnchor),

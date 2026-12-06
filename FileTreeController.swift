@@ -81,7 +81,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         target: nil,
         action: nil
     )
-    private let openBtn = HandCursorButton(title: "Open…", target: nil, action: nil)
+    private let openBtn = HandCursorButton(title: "Open Folder", target: nil, action: nil)
     private var rootNode: FileNode?
     var onSelectFile: ((URL) -> Void)?
     var onOpenFolderRequested: (() -> Void)?
@@ -130,7 +130,8 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         projectsBtn.translatesAutoresizingMaskIntoConstraints = false
 
         openBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20)
-        openBtn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        openBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        openBtn.setContentHuggingPriority(.required, for: .horizontal)
         openBtn.target = self
         openBtn.action = #selector(openFolderClicked)
         openBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -302,23 +303,34 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let cell = (outlineView.makeView(withIdentifier: id, owner: self) as? NSTableCellView) ?? {
             let v = NSTableCellView()
             v.identifier = id
+            let iv = NSImageView()
+            iv.imageScaling = .scaleProportionallyDown
+            iv.translatesAutoresizingMaskIntoConstraints = false
             let tf = NSTextField(labelWithString: "")
             tf.font = NSFont.systemFont(ofSize: 12)
             tf.lineBreakMode = .byTruncatingMiddle
             tf.translatesAutoresizingMaskIntoConstraints = false
+            v.addSubview(iv)
             v.addSubview(tf)
+            v.imageView = iv
             v.textField = tf
             NSLayoutConstraint.activate([
-                tf.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 4),
+                iv.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 2),
+                iv.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+                iv.widthAnchor.constraint(equalToConstant: 16),
+                iv.heightAnchor.constraint(equalToConstant: 16),
+
+                tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 5),
                 tf.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -4),
                 tf.centerYAnchor.constraint(equalTo: v.centerYAnchor)
             ])
             return v
         }()
 
-        let isExpanded = node.isDirectory && outlineView.isItemExpanded(node)
-        let prefix = node.isDirectory ? (isExpanded ? "▾ " : "▸ ") : "  "
-        cell.textField?.stringValue = prefix + node.name
+        let icon = NSWorkspace.shared.icon(forFile: node.url.path)
+        icon.size = NSSize(width: 16, height: 16)
+        cell.imageView?.image = icon
+        cell.textField?.stringValue = node.name
         cell.textField?.textColor = node.isDirectory ? Theme.typeOrTag : Theme.text
         return cell
     }
