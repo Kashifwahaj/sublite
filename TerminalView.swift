@@ -1123,10 +1123,46 @@ final class TerminalView: NSView {
     private let grip = DragGripView(tooltip: "Drag Terminal to Reposition")
     private let tabsStack = NSStackView()
     private let contentHost = NSView()
-    private let dockBtn = HandCursorButton(title: "Right", target: nil, action: nil)
+    private var playBtn: HandCursorButton!
+    private var agentBtn: HandCursorButton!
+    private var commandEditorPopover: NSPopover?
+    private var shortcutObserver: NSObjectProtocol?
+    private var playShortcutObserver: NSObjectProtocol?
 
     private static let fontSizeKey = "SubLite.TerminalFontSize"
     private static let defaultFontSize: CGFloat = 12.5
+    private static let terminalShortcutCommandKey = "SubLite.TerminalShortcutCommand"
+    private static let defaultTerminalShortcutCommand = "agy init"
+    private static let terminalShortcutDidChangeNotification = Notification.Name("SubLite.TerminalShortcutCommandDidChange")
+    private static let terminalPlayCommandKey = "SubLite.TerminalPlayCommand"
+    private static let terminalPlayDidChangeNotification = Notification.Name("SubLite.TerminalPlayCommandDidChange")
+
+    private var terminalShortcutCommand: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: Self.terminalShortcutCommandKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return stored.isEmpty ? Self.defaultTerminalShortcutCommand : stored
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            UserDefaults.standard.set(trimmed, forKey: Self.terminalShortcutCommandKey)
+            NotificationCenter.default.post(name: Self.terminalShortcutDidChangeNotification, object: nil)
+        }
+    }
+
+    private var terminalPlayCommand: String {
+        get {
+            UserDefaults.standard.string(forKey: Self.terminalPlayCommandKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            UserDefaults.standard.set(trimmed, forKey: Self.terminalPlayCommandKey)
+            NotificationCenter.default.post(name: Self.terminalPlayDidChangeNotification, object: nil)
+        }
+    }
 
     private var sessions: [TerminalSession] = []
     private var activeSessionIndex = -1
@@ -1138,7 +1174,6 @@ final class TerminalView: NSView {
     }()
 
     var onClose: (() -> Void)?
-    var onToggleDock: (() -> Void)?
     var onSplitPane: (() -> Void)?
     var onDragStart: ((NSEvent) -> Void)? {
         get { header.onDragStart }
@@ -1187,6 +1222,12 @@ final class TerminalView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     deinit {
+        if let observer = shortcutObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = playShortcutObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         for s in sessions { s.stop() }
     }
 
@@ -1202,26 +1243,44 @@ final class TerminalView: NSView {
         tabsStack.alignment = .centerY
         tabsStack.translatesAutoresizingMaskIntoConstraints = false
 
+        playBtn = makeSymbolButton("play", action: #selector(playShortcutClicked), tooltip: "")
+        playBtn.onRightClick = { [weak self] in self?.showPlayCommandEditor() }
+        refreshPlayShortcutButton()
+        playShortcutObserver = NotificationCenter.default.addObserver(
+            forName: Self.terminalPlayDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshPlayShortcutButton()
+        }
+
+        agentBtn = makeSymbolButton("sparkles", action: #selector(agentShortcutClicked), tooltip: "")
+        agentBtn.onRightClick = { [weak self] in self?.showAgentCommandEditor() }
+        refreshAgentShortcutButton()
+        shortcutObserver = NotificationCenter.default.addObserver(
+            forName: Self.terminalShortcutDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshAgentShortcutButton()
+        }
+
         let micBtn = makeSymbolButton("mic", action: #selector(micClicked), tooltip: "Voice Dictate (/voice dictate) — ⌘⇧V")
         let addBtn = makeSymbolButton("plus", action: #selector(addTerminalClicked), tooltip: "New Terminal Tab")
         let splitBtn = makeHeaderButton("Split", action: #selector(splitPaneClicked), tooltip: "New Parallel Terminal Pane")
         let killBtn = makeSymbolButton("trash", action: #selector(killActiveClicked), tooltip: "Kill Terminal")
         let clearBtn = makeHeaderButton("Clear", action: #selector(clearClicked), tooltip: "Clear Terminal")
-        dockBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20)
-        dockBtn.toolTip = "Move Terminal"
-        dockBtn.target = self
-        dockBtn.action = #selector(dockClicked)
-        dockBtn.translatesAutoresizingMaskIntoConstraints = false
         let closeBtn = makeSymbolButton("xmark", action: #selector(closeClicked), tooltip: "Close Terminal Pane")
 
         header.addSubview(grip)
         header.addSubview(tabsStack)
+        header.addSubview(playBtn)
+        header.addSubview(agentBtn)
         header.addSubview(micBtn)
         header.addSubview(addBtn)
         header.addSubview(splitBtn)
         header.addSubview(killBtn)
         header.addSubview(clearBtn)
-        header.addSubview(dockBtn)
         header.addSubview(closeBtn)
 
         contentHost.wantsLayer = true
@@ -1241,15 +1300,12 @@ final class TerminalView: NSView {
 
             tabsStack.leadingAnchor.constraint(equalTo: grip.trailingAnchor, constant: 6),
             tabsStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            tabsStack.trailingAnchor.constraint(lessThanOrEqualTo: micBtn.leadingAnchor, constant: -8),
+            tabsStack.trailingAnchor.constraint(lessThanOrEqualTo: playBtn.leadingAnchor, constant: -8),
 
             closeBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
             closeBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
-            dockBtn.trailingAnchor.constraint(equalTo: closeBtn.leadingAnchor, constant: -6),
-            dockBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            clearBtn.trailingAnchor.constraint(equalTo: dockBtn.leadingAnchor, constant: -6),
+            clearBtn.trailingAnchor.constraint(equalTo: closeBtn.leadingAnchor, constant: -6),
             clearBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             killBtn.trailingAnchor.constraint(equalTo: clearBtn.leadingAnchor, constant: -6),
@@ -1263,6 +1319,12 @@ final class TerminalView: NSView {
 
             micBtn.trailingAnchor.constraint(equalTo: addBtn.leadingAnchor, constant: -6),
             micBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            agentBtn.trailingAnchor.constraint(equalTo: micBtn.leadingAnchor, constant: -6),
+            agentBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            playBtn.trailingAnchor.constraint(equalTo: agentBtn.leadingAnchor, constant: -6),
+            playBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             contentHost.topAnchor.constraint(equalTo: header.bottomAnchor),
             contentHost.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -1289,8 +1351,70 @@ final class TerminalView: NSView {
         return btn
     }
 
-    func updateDockTitle(positionLabel: String) {
-        dockBtn.title = positionLabel
+    private func refreshPlayShortcutButton() {
+        let cmd = terminalPlayCommand
+        if cmd.isEmpty {
+            playBtn.toolTip = "Run Command in New Terminal (Click or Right-click to set command)"
+        } else {
+            playBtn.toolTip = "Run \"\(cmd)\" in New Terminal (Right-click to change command)"
+        }
+    }
+
+    private func refreshAgentShortcutButton() {
+        let cmd = terminalShortcutCommand
+        agentBtn.toolTip = "Run \"\(cmd)\" in Terminal (Right-click to change command)"
+    }
+
+    private func showPlayCommandEditor() {
+        showCommandEditor(
+            title: "Run Command in New Terminal",
+            placeholder: "e.g. npm run dev",
+            initialCommand: terminalPlayCommand,
+            anchor: playBtn
+        ) { [weak self] newCommand in
+            self?.terminalPlayCommand = newCommand
+        }
+    }
+
+    private func showAgentCommandEditor() {
+        showCommandEditor(
+            title: "Terminal Shortcut Command",
+            placeholder: "e.g. agy init",
+            initialCommand: terminalShortcutCommand,
+            anchor: agentBtn
+        ) { [weak self] newCommand in
+            self?.terminalShortcutCommand = newCommand
+        }
+    }
+
+    private func showCommandEditor(
+        title: String,
+        placeholder: String,
+        initialCommand: String,
+        anchor: NSView,
+        onSave: @escaping (String) -> Void
+    ) {
+        if let existing = commandEditorPopover, existing.isShown {
+            existing.performClose(nil)
+            return
+        }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.appearance = NSAppearance(named: .darkAqua)
+        popover.contentViewController = TerminalCommandEditorViewController(
+            titleText: title,
+            placeholder: placeholder,
+            initialCommand: initialCommand,
+            onSave: { [weak popover] newCommand in
+                onSave(newCommand)
+                popover?.performClose(nil)
+            },
+            onCancel: { [weak popover] in
+                popover?.performClose(nil)
+            }
+        )
+        commandEditorPopover = popover
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
     func focusTerminal() {
@@ -1404,6 +1528,22 @@ final class TerminalView: NSView {
         selectSession(at: sender.tag)
     }
 
+    @objc private func playShortcutClicked() {
+        let cmd = terminalPlayCommand
+        guard !cmd.isEmpty else {
+            showPlayCommandEditor()
+            return
+        }
+        addNewSession()
+        sendInput("\(cmd)\r")
+        focusTerminal()
+    }
+
+    @objc private func agentShortcutClicked() {
+        sendInput("\(terminalShortcutCommand)\r")
+        focusTerminal()
+    }
+
     @objc private func micClicked() {
         sendInput("/voice dictate\r")
         focusTerminal()
@@ -1438,10 +1578,6 @@ final class TerminalView: NSView {
         }
     }
 
-    @objc private func dockClicked() {
-        onToggleDock?()
-    }
-
     @objc private func clearClicked() {
         guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return }
         sessions[activeSessionIndex].canvas.clearAll()
@@ -1450,5 +1586,108 @@ final class TerminalView: NSView {
 
     @objc private func closeClicked() {
         onClose?()
+    }
+}
+
+private final class TerminalCommandEditorViewController: NSViewController, NSTextFieldDelegate {
+    private let titleText: String
+    private let placeholder: String
+    private let initialCommand: String
+    private let onSave: (String) -> Void
+    private let onCancel: () -> Void
+    private let textField = NSTextField()
+
+    init(
+        titleText: String = "Terminal Shortcut Command",
+        placeholder: String = "e.g. agy init",
+        initialCommand: String,
+        onSave: @escaping (String) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.titleText = titleText
+        self.placeholder = placeholder
+        self.initialCommand = initialCommand
+        self.onSave = onSave
+        self.onCancel = onCancel
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override func loadView() {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 92))
+
+        let titleLabel = NSTextField(labelWithString: titleText)
+        titleLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        titleLabel.textColor = NSColor(white: 0.9, alpha: 1.0)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        textField.stringValue = initialCommand
+        textField.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        textField.placeholderString = placeholder
+        textField.bezelStyle = .roundedBezel
+        textField.delegate = self
+        textField.target = self
+        textField.action = #selector(saveClicked)
+        textField.translatesAutoresizingMaskIntoConstraints = false
+
+        let hintLabel = NSTextField(labelWithString: "Enter to save · Esc to cancel")
+        hintLabel.font = NSFont.systemFont(ofSize: 10, weight: .regular)
+        hintLabel.textColor = NSColor(white: 0.58, alpha: 1.0)
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let saveButton = NSButton(title: "Save", target: self, action: #selector(saveClicked))
+        saveButton.bezelStyle = .rounded
+        saveButton.controlSize = .small
+        saveButton.keyEquivalent = "\r"
+        saveButton.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(titleLabel)
+        container.addSubview(textField)
+        container.addSubview(hintLabel)
+        container.addSubview(saveButton)
+
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+            titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            titleLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+
+            textField.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            textField.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            textField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+
+            hintLabel.topAnchor.constraint(equalTo: textField.bottomAnchor, constant: 8),
+            hintLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            hintLabel.centerYAnchor.constraint(equalTo: saveButton.centerYAnchor),
+
+            saveButton.topAnchor.constraint(equalTo: textField.bottomAnchor, constant: 6),
+            saveButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+            saveButton.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10)
+        ])
+
+        self.view = container
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(textField)
+        textField.currentEditor()?.selectAll(nil)
+    }
+
+    @objc private func saveClicked() {
+        let trimmed = textField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            onSave(trimmed)
+        } else {
+            onCancel()
+        }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            onCancel()
+            return true
+        }
+        return false
     }
 }

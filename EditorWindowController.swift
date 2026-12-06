@@ -1,112 +1,5 @@
 import AppKit
 
-private final class TerminalShortcutButton: NSButton {
-    var onRightClick: (() -> Void)?
-
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func rightMouseDown(with event: NSEvent) {
-        onRightClick?()
-    }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .pointingHand)
-    }
-}
-
-private final class TerminalCommandEditorViewController: NSViewController, NSTextFieldDelegate {
-    private let initialCommand: String
-    private let onSave: (String) -> Void
-    private let onCancel: () -> Void
-    private let textField = NSTextField()
-
-    init(initialCommand: String, onSave: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
-        self.initialCommand = initialCommand
-        self.onSave = onSave
-        self.onCancel = onCancel
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
-
-    override func loadView() {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 92))
-
-        let titleLabel = NSTextField(labelWithString: "Terminal Shortcut Command")
-        titleLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-        titleLabel.textColor = NSColor(white: 0.9, alpha: 1.0)
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        textField.stringValue = initialCommand
-        textField.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        textField.placeholderString = "e.g. agy init"
-        textField.bezelStyle = .roundedBezel
-        textField.delegate = self
-        textField.target = self
-        textField.action = #selector(saveClicked)
-        textField.translatesAutoresizingMaskIntoConstraints = false
-
-        let hintLabel = NSTextField(labelWithString: "Enter to save · Esc to cancel")
-        hintLabel.font = NSFont.systemFont(ofSize: 10, weight: .regular)
-        hintLabel.textColor = NSColor(white: 0.58, alpha: 1.0)
-        hintLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        let saveButton = NSButton(title: "Save", target: self, action: #selector(saveClicked))
-        saveButton.bezelStyle = .rounded
-        saveButton.controlSize = .small
-        saveButton.keyEquivalent = "\r"
-        saveButton.translatesAutoresizingMaskIntoConstraints = false
-
-        container.addSubview(titleLabel)
-        container.addSubview(textField)
-        container.addSubview(hintLabel)
-        container.addSubview(saveButton)
-
-        NSLayoutConstraint.activate([
-            titleLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
-            titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-            titleLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
-
-            textField.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
-            textField.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-            textField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
-
-            hintLabel.topAnchor.constraint(equalTo: textField.bottomAnchor, constant: 8),
-            hintLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-            hintLabel.centerYAnchor.constraint(equalTo: saveButton.centerYAnchor),
-
-            saveButton.topAnchor.constraint(equalTo: textField.bottomAnchor, constant: 6),
-            saveButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
-            saveButton.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10)
-        ])
-
-        self.view = container
-    }
-
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        view.window?.makeFirstResponder(textField)
-        textField.currentEditor()?.selectAll(nil)
-    }
-
-    @objc private func saveClicked() {
-        let trimmed = textField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            onSave(trimmed)
-        } else {
-            onCancel()
-        }
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            onCancel()
-            return true
-        }
-        return false
-    }
-}
-
 final class DropContainerView: NSView {
     var onDropURLs: (([URL]) -> Void)?
 
@@ -267,26 +160,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     private static let editorFontSizeKey = "SubLite.EditorFontSize"
     private static let defaultEditorFontSize: CGFloat = 13
-    private static let terminalShortcutCommandKey = "SubLite.TerminalShortcutCommand"
-    private static let defaultTerminalShortcutCommand = "agy init"
-    private static let terminalShortcutDidChangeNotification = Notification.Name("SubLite.TerminalShortcutCommandDidChange")
-
-    private var terminalShortcutCommand: String {
-        get {
-            let stored = UserDefaults.standard.string(forKey: Self.terminalShortcutCommandKey)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return stored.isEmpty ? Self.defaultTerminalShortcutCommand : stored
-        }
-        set {
-            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            UserDefaults.standard.set(trimmed, forKey: Self.terminalShortcutCommandKey)
-            NotificationCenter.default.post(name: Self.terminalShortcutDidChangeNotification, object: nil)
-        }
-    }
-    private let terminalShortcutBtn = TerminalShortcutButton()
-    private var commandEditorPopover: NSPopover?
-    private var shortcutObserver: NSObjectProtocol?
 
     private(set) var currentFileURL: URL?
     private(set) var currentFolderURL: URL?
@@ -353,34 +226,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         titlebarVibrancy.state = .active
         titlebarVibrancy.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(titlebarVibrancy)
-
-        terminalShortcutBtn.isBordered = false
-        terminalShortcutBtn.wantsLayer = true
-        terminalShortcutBtn.layer?.cornerRadius = 5
-        terminalShortcutBtn.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.08).cgColor
-        terminalShortcutBtn.layer?.borderWidth = 0.5
-        terminalShortcutBtn.layer?.borderColor = NSColor(white: 1.0, alpha: 0.14).cgColor
-        terminalShortcutBtn.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .medium)
-        terminalShortcutBtn.contentTintColor = NSColor(white: 0.88, alpha: 1.0)
-        if let icon = NSImage(systemSymbolName: "terminal", accessibilityDescription: "Run Terminal Command") {
-            let config = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)
-            terminalShortcutBtn.image = icon.withSymbolConfiguration(config)
-            terminalShortcutBtn.imagePosition = .imageLeading
-        }
-        terminalShortcutBtn.target = self
-        terminalShortcutBtn.action = #selector(terminalShortcutButtonClicked)
-        terminalShortcutBtn.onRightClick = { [weak self] in self?.showTerminalShortcutEditor() }
-        terminalShortcutBtn.translatesAutoresizingMaskIntoConstraints = false
-        titlebarVibrancy.addSubview(terminalShortcutBtn)
-        refreshTerminalShortcutButton()
-
-        shortcutObserver = NotificationCenter.default.addObserver(
-            forName: Self.terminalShortcutDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.refreshTerminalShortcutButton()
-        }
 
         // Configure TextView
         textView.isRichText = false
@@ -520,7 +365,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         // Right split: Editor/Preview Area + Integrated Terminal(s) (Bottom, Right, Left, or Top)
         terminalView.onClose = { [weak self] in self?.toggleTerminal() }
-        terminalView.onToggleDock = { [weak self] in self?.toggleTerminalDock() }
         terminalView.onSplitPane = { [weak self] in self?.addSplitTerminalPane() }
         terminalView.onDragMoved = { [weak self] event in
             guard let self = self else { return }
@@ -529,7 +373,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         terminalView.onDragEnded = { [weak self] _ in
             self?.commitDropPreview()
         }
-        terminalView.updateDockTitle(positionLabel: terminalDockPosition.rawValue)
         terminalView.isHidden = false
 
         rightSplitView.wantsLayer = true
@@ -727,10 +570,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             titlebarVibrancy.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             titlebarVibrancy.bottomAnchor.constraint(equalTo: topContentAnchor),
 
-            terminalShortcutBtn.trailingAnchor.constraint(equalTo: titlebarVibrancy.trailingAnchor, constant: -10),
-            terminalShortcutBtn.centerYAnchor.constraint(equalTo: titlebarVibrancy.centerYAnchor),
-            terminalShortcutBtn.heightAnchor.constraint(equalToConstant: 20),
-
             quickOpenPanel.topAnchor.constraint(equalTo: topContentAnchor, constant: 12),
             quickOpenPanel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             quickOpenWidth,
@@ -776,9 +615,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     deinit {
         if let monitor = overlayEventMonitor {
             NSEvent.removeMonitor(monitor)
-        }
-        if let observer = shortcutObserver {
-            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -1275,47 +1111,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         toggleTerminal()
     }
 
-    private func refreshTerminalShortcutButton() {
-        let cmd = terminalShortcutCommand
-        let label = cmd.count > 22 ? String(cmd.prefix(21)) + "…" : cmd
-        terminalShortcutBtn.title = " \(label) "
-        terminalShortcutBtn.toolTip = "Run \"\(cmd)\" in Terminal (Right-click to change command)"
-    }
-
-    @objc private func terminalShortcutButtonClicked() {
-        let command = terminalShortcutCommand
-        if terminalView.isHidden {
-            toggleTerminal()
-        } else {
-            let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
-            terminalView.ensureStarted(in: dir)
-            terminalView.focusTerminal()
-        }
-        terminalView.sendInput("\(command)\r")
-    }
-
-    private func showTerminalShortcutEditor() {
-        if let existing = commandEditorPopover, existing.isShown {
-            existing.performClose(nil)
-            return
-        }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.appearance = NSAppearance(named: .darkAqua)
-        popover.contentViewController = TerminalCommandEditorViewController(
-            initialCommand: terminalShortcutCommand,
-            onSave: { [weak self, weak popover] newCommand in
-                self?.terminalShortcutCommand = newCommand
-                popover?.performClose(nil)
-            },
-            onCancel: { [weak popover] in
-                popover?.performClose(nil)
-            }
-        )
-        commandEditorPopover = popover
-        popover.show(relativeTo: terminalShortcutBtn.bounds, of: terminalShortcutBtn, preferredEdge: .minY)
-    }
-
     @objc private func terminalDockButtonClicked() {
         toggleTerminalDock()
     }
@@ -1382,7 +1177,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             self.extraTerminals.removeAll { $0 === pane }
             self.redistributeRightSplit()
         }
-        pane.onToggleDock = { [weak self] in self?.toggleTerminalDock() }
         pane.onSplitPane = { [weak self] in self?.addSplitTerminalPane() }
         pane.onDragMoved = { [weak self, weak pane] event in
             guard let self = self, let pane = pane else { return }
@@ -1391,7 +1185,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         pane.onDragEnded = { [weak self] _ in
             self?.commitDropPreview()
         }
-        pane.updateDockTitle(positionLabel: terminalDockPosition.rawValue)
         extraTerminals.append(pane)
         rightSplitView.addArrangedSubview(pane)
         rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: rightSplitView.arrangedSubviews.count - 1)
@@ -1433,8 +1226,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: idx)
         }
 
-        terminalView.updateDockTitle(positionLabel: position.rawValue)
-        for t in extraTerminals { t.updateDockTitle(positionLabel: position.rawValue) }
         terminalDockBtn.title = "Term: \(position.rawValue)"
 
         if !terminalView.isHidden || !extraTerminals.isEmpty {
@@ -1538,8 +1329,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             case .bottom: terminalDockPosition = .top
             }
         }
-        terminalView.updateDockTitle(positionLabel: terminalDockPosition.rawValue)
-        for t in extraTerminals { t.updateDockTitle(positionLabel: terminalDockPosition.rawValue) }
         terminalDockBtn.title = "Term: \(terminalDockPosition.rawValue)"
 
         redistributeRightSplit()

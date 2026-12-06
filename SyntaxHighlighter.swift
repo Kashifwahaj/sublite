@@ -68,6 +68,15 @@ struct Theme {
 
 final class HandCursorButton: NSButton {
     private var cursorTrackingArea: NSTrackingArea?
+    var onRightClick: (() -> Void)?
+
+    override func rightMouseDown(with event: NSEvent) {
+        if let onRightClick = onRightClick {
+            onRightClick()
+        } else {
+            super.rightMouseDown(with: event)
+        }
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
