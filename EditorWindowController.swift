@@ -157,11 +157,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         return currentFileURL != nil || !textView.string.isEmpty
     }
 
+    private static let editorFontSizeKey = "SubLite.EditorFontSize"
+    private static let defaultEditorFontSize: CGFloat = 13
+
     private var currentFileURL: URL?
     private var currentFolderURL: URL?
     private var currentLanguage: CodeLanguage = .plainText
     private var isDirty = false
-    private var fontSize: CGFloat = 13
+    private var fontSize: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "SubLite.EditorFontSize")
+        return saved > 0 ? min(36, max(9, CGFloat(saved))) : 13
+    }()
     private var editorFont: NSFont {
         NSFont(name: "SF Mono", size: fontSize) ?? NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
     }
@@ -1307,22 +1313,64 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         return max(minSecond, total - minSecond)
     }
 
+    private enum FocusedArea {
+        case terminal(TerminalView)
+        case sidebar
+        case editor
+    }
+
+    private func focusedArea() -> FocusedArea {
+        if let responderView = window?.firstResponder as? NSView {
+            for term in [terminalView] + extraTerminals {
+                if !term.isHidden, responderView.isDescendant(of: term) {
+                    return .terminal(term)
+                }
+            }
+            if !fileTree.containerView.isHidden, responderView.isDescendant(of: fileTree.containerView) {
+                return .sidebar
+            }
+        }
+        return .editor
+    }
+
     func zoomIn() {
-        setFontSize(fontSize + 1)
+        switch focusedArea() {
+        case .terminal(let term):
+            term.zoomIn()
+        case .sidebar:
+            fileTree.zoomIn()
+        case .editor:
+            setFontSize(fontSize + 1)
+        }
     }
 
     func zoomOut() {
-        setFontSize(fontSize - 1)
+        switch focusedArea() {
+        case .terminal(let term):
+            term.zoomOut()
+        case .sidebar:
+            fileTree.zoomOut()
+        case .editor:
+            setFontSize(fontSize - 1)
+        }
     }
 
     func resetZoom() {
-        setFontSize(13)
+        switch focusedArea() {
+        case .terminal(let term):
+            term.resetZoom()
+        case .sidebar:
+            fileTree.resetZoom()
+        case .editor:
+            setFontSize(Self.defaultEditorFontSize)
+        }
     }
 
     private func setFontSize(_ newSize: CGFloat) {
         let clamped = min(36, max(9, newSize))
         guard clamped != fontSize else { return }
         fontSize = clamped
+        UserDefaults.standard.set(Double(clamped), forKey: Self.editorFontSizeKey)
         let font = editorFont
         textView.font = font
         applyHighlighting()

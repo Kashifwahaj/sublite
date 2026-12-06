@@ -82,7 +82,27 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         action: nil
     )
     private let openBtn = HandCursorButton(title: "Open Folder", target: nil, action: nil)
+    private final class FileTreeCellView: NSTableCellView {
+        var iconWidthConstraint: NSLayoutConstraint?
+        var iconHeightConstraint: NSLayoutConstraint?
+
+        func applyFontSize(_ fontSize: CGFloat) {
+            textField?.font = NSFont.systemFont(ofSize: fontSize)
+            let iconSize = max(12, min(32, round(fontSize * 16.0 / 12.0)))
+            iconWidthConstraint?.constant = iconSize
+            iconHeightConstraint?.constant = iconSize
+            imageView?.image?.size = NSSize(width: iconSize, height: iconSize)
+        }
+    }
+
+    private static let fontSizeKey = "SubLite.SidebarFontSize"
+    private static let defaultFontSize: CGFloat = 12
+
     private var rootNode: FileNode?
+    private(set) var fontSize: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "SubLite.SidebarFontSize")
+        return saved > 0 ? min(36, max(9, CGFloat(saved))) : 12
+    }()
     var onSelectFile: ((URL) -> Void)?
     var onOpenFolderRequested: (() -> Void)?
     var onShowProjectManager: (() -> Void)?
@@ -149,7 +169,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         outlineView.outlineTableColumn = column
         outlineView.headerView = nil
         outlineView.backgroundColor = .clear
-        outlineView.rowHeight = 22
+        outlineView.rowHeight = rowHeight(for: fontSize)
         outlineView.dataSource = self
         outlineView.delegate = self
         outlineView.indentationPerLevel = 14
@@ -302,28 +322,64 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         return (item as? FileNode)?.isDirectory ?? false
     }
 
+    private func rowHeight(for size: CGFloat) -> CGFloat {
+        return max(18, ceil(size + 10))
+    }
+
+    func zoomIn() {
+        setFontSize(fontSize + 1)
+    }
+
+    func zoomOut() {
+        setFontSize(fontSize - 1)
+    }
+
+    func resetZoom() {
+        setFontSize(Self.defaultFontSize)
+    }
+
+    func setFontSize(_ newSize: CGFloat) {
+        let clamped = min(36, max(9, newSize))
+        guard clamped != fontSize else { return }
+        fontSize = clamped
+        UserDefaults.standard.set(Double(clamped), forKey: Self.fontSizeKey)
+        outlineView.rowHeight = rowHeight(for: clamped)
+        outlineView.enumerateAvailableRowViews { rowView, _ in
+            if let cell = rowView.view(atColumn: 0) as? FileTreeCellView {
+                cell.applyFontSize(clamped)
+            }
+        }
+        let count = outlineView.numberOfRows
+        if count > 0 {
+            outlineView.noteHeightOfRows(withIndexesChanged: IndexSet(0..<count))
+        }
+    }
+
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? FileNode else { return nil }
         let id = NSUserInterfaceItemIdentifier("FileCell")
-        let cell = (outlineView.makeView(withIdentifier: id, owner: self) as? NSTableCellView) ?? {
-            let v = NSTableCellView()
+        let cell = (outlineView.makeView(withIdentifier: id, owner: self) as? FileTreeCellView) ?? {
+            let v = FileTreeCellView()
             v.identifier = id
             let iv = NSImageView()
             iv.imageScaling = .scaleProportionallyDown
             iv.translatesAutoresizingMaskIntoConstraints = false
             let tf = NSTextField(labelWithString: "")
-            tf.font = NSFont.systemFont(ofSize: 12)
             tf.lineBreakMode = .byTruncatingMiddle
             tf.translatesAutoresizingMaskIntoConstraints = false
             v.addSubview(iv)
             v.addSubview(tf)
             v.imageView = iv
             v.textField = tf
+            let wConstraint = iv.widthAnchor.constraint(equalToConstant: 16)
+            let hConstraint = iv.heightAnchor.constraint(equalToConstant: 16)
+            v.iconWidthConstraint = wConstraint
+            v.iconHeightConstraint = hConstraint
             NSLayoutConstraint.activate([
                 iv.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 2),
                 iv.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-                iv.widthAnchor.constraint(equalToConstant: 16),
-                iv.heightAnchor.constraint(equalToConstant: 16),
+                wConstraint,
+                hConstraint,
 
                 tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 5),
                 tf.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -4),
@@ -333,10 +389,10 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }()
 
         let icon = NSWorkspace.shared.icon(forFile: node.url.path)
-        icon.size = NSSize(width: 16, height: 16)
         cell.imageView?.image = icon
         cell.textField?.stringValue = node.name
         cell.textField?.textColor = node.isDirectory ? Theme.typeOrTag : Theme.text
+        cell.applyFontSize(fontSize)
         return cell
     }
 

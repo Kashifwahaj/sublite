@@ -74,10 +74,11 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
     private var escBuffer = ""
     private var inEsc = false
 
-    let termFont = NSFont(name: "SF Mono", size: 12.5) ?? NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
-    private lazy var boldFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
-    private lazy var cellWidth: CGFloat = max(6.8, ("M" as NSString).size(withAttributes: [.font: termFont]).width)
-    private lazy var cellHeight: CGFloat = max(15.0, ceil(termFont.ascender - termFont.descender + termFont.leading + 3))
+    private(set) var fontSize: CGFloat = 12.5
+    var termFont: NSFont = NSFont(name: "SF Mono", size: 12.5) ?? NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+    private var boldFont: NSFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
+    private lazy var cellWidth: CGFloat = max(4.0, ("M" as NSString).size(withAttributes: [.font: termFont]).width)
+    private lazy var cellHeight: CGFloat = max(10.0, ceil(termFont.ascender - termFont.descender + termFont.leading + 3))
     private let padX: CGFloat = 10
     private let padY: CGFloat = 8
 
@@ -92,6 +93,25 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         resetGrid(cols: 80, rows: 24)
+    }
+
+    func setFontSize(_ newSize: CGFloat) {
+        let clamped = min(36, max(9, newSize))
+        guard clamped != fontSize else { return }
+        fontSize = clamped
+        termFont = NSFont(name: "SF Mono", size: clamped) ?? NSFont.monospacedSystemFont(ofSize: clamped, weight: .regular)
+        boldFont = NSFont.monospacedSystemFont(ofSize: clamped, weight: .bold)
+        cellWidth = max(4.0, ("M" as NSString).size(withAttributes: [.font: termFont]).width)
+        cellHeight = max(10.0, ceil(termFont.ascender - termFont.descender + termFont.leading + 3))
+        if bounds.width > 40 && bounds.height > 30 {
+            let newCols = max(20, Int((bounds.width - padX * 2) / cellWidth))
+            let newRows = max(4, Int((bounds.height - padY * 2) / cellHeight))
+            if newCols != cols || newRows != rows {
+                resizeScreen(toCols: newCols, rows: newRows)
+                onResizeGrid?(UInt16(newCols), UInt16(newRows))
+            }
+        }
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -1105,10 +1125,17 @@ final class TerminalView: NSView {
     private let contentHost = NSView()
     private let dockBtn = HandCursorButton(title: "Right", target: nil, action: nil)
 
+    private static let fontSizeKey = "SubLite.TerminalFontSize"
+    private static let defaultFontSize: CGFloat = 12.5
+
     private var sessions: [TerminalSession] = []
     private var activeSessionIndex = -1
     private var nextSessionID = 1
     private var workingDirectory: URL?
+    private(set) var fontSize: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "SubLite.TerminalFontSize")
+        return saved > 0 ? min(36, max(9, CGFloat(saved))) : 12.5
+    }()
 
     var onClose: (() -> Void)?
     var onToggleDock: (() -> Void)?
@@ -1293,12 +1320,35 @@ final class TerminalView: NSView {
         }
     }
 
+    func zoomIn() {
+        setFontSize(fontSize + 1)
+    }
+
+    func zoomOut() {
+        setFontSize(fontSize - 1)
+    }
+
+    func resetZoom() {
+        setFontSize(Self.defaultFontSize)
+    }
+
+    func setFontSize(_ newSize: CGFloat) {
+        let clamped = min(36, max(9, newSize))
+        guard clamped != fontSize else { return }
+        fontSize = clamped
+        UserDefaults.standard.set(Double(clamped), forKey: Self.fontSizeKey)
+        for session in sessions {
+            session.canvas.setFontSize(clamped)
+        }
+    }
+
     @discardableResult
     func addNewSession() -> Int {
         let session = TerminalSession(id: nextSessionID, workingDirectory: workingDirectory)
         nextSessionID += 1
 
         session.canvas.translatesAutoresizingMaskIntoConstraints = false
+        session.canvas.setFontSize(fontSize)
         session.canvas.onSendBytes = { [weak session] data in session?.write(data) }
         session.canvas.onClear = { [weak session] in session?.write(Data([0x0C])) }
         session.canvas.onResizeGrid = { [weak session] cols, rows in session?.resize(cols: cols, rows: rows) }
