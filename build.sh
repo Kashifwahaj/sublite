@@ -18,6 +18,7 @@ swiftc -O -swift-version 5 \
     FindReplaceBar.swift \
     MarkdownPreviewView.swift \
     QuickOpenPanel.swift \
+    GlobalSearchPanel.swift \
     RecentProjects.swift \
     TerminalView.swift \
     EditorWindowController.swift \

@@ -230,6 +230,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let editorDragHandle = DragGripView(tooltip: "Drag Editor to Reposition")
     private let dropPreviewView = NSView()
     private let quickOpenPanel = QuickOpenPanel()
+    private let globalSearchPanel = GlobalSearchPanel()
     private let projectManagerPanel = ProjectManagerPanel()
     private let recentProjectsView = RecentProjectsView()
     private var extraTerminals: [TerminalView] = []
@@ -544,6 +545,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         // Sidebar + SplitView
         fileTree.onSelectFile = { [weak self] url in self?.openFile(url) }
         fileTree.onOpenFolderRequested = { [weak self] in self?.openFolderDialog() }
+        fileTree.onShowGlobalSearch = { [weak self] in self?.showGlobalSearch() }
         fileTree.onShowProjectManager = { [weak self] in self?.showProjectManager() }
         fileTree.onDropURLs = { [weak self] urls in self?.handleIncomingURLs(urls) }
         splitView.isVertical = true
@@ -673,6 +675,24 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
         root.addSubview(quickOpenPanel)
 
+        globalSearchPanel.translatesAutoresizingMaskIntoConstraints = false
+        globalSearchPanel.isHidden = true
+        globalSearchPanel.onSelectResult = { [weak self] result in
+            self?.openFile(
+                result.url,
+                line: result.lineNumber,
+                column: result.column,
+                matchLength: result.matchLength
+            )
+        }
+        globalSearchPanel.onClose = { [weak self] in
+            guard let self = self else { return }
+            if self.recentProjectsView.isHidden {
+                self.window?.makeFirstResponder(self.textView)
+            }
+        }
+        root.addSubview(globalSearchPanel)
+
         projectManagerPanel.translatesAutoresizingMaskIntoConstraints = false
         projectManagerPanel.isHidden = true
         projectManagerPanel.onSelectProject = { [weak self] url, inNewWindow in
@@ -694,6 +714,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         let quickOpenWidth = quickOpenPanel.widthAnchor.constraint(equalToConstant: 560)
         quickOpenWidth.priority = .defaultHigh
+        let globalSearchWidth = globalSearchPanel.widthAnchor.constraint(equalToConstant: 640)
+        globalSearchWidth.priority = .defaultHigh
         let projectManagerWidth = projectManagerPanel.widthAnchor.constraint(equalToConstant: 560)
         projectManagerWidth.priority = .defaultHigh
 
@@ -714,6 +736,12 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             quickOpenWidth,
             quickOpenPanel.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
             quickOpenPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
+
+            globalSearchPanel.topAnchor.constraint(equalTo: topContentAnchor, constant: 12),
+            globalSearchPanel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            globalSearchWidth,
+            globalSearchPanel.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
+            globalSearchPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: 340),
 
             projectManagerPanel.topAnchor.constraint(equalTo: topContentAnchor, constant: 12),
             projectManagerPanel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
@@ -760,13 +788,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         ) { [weak self] event in
             guard let self = self, let win = self.window, event.window === win else { return event }
             let quickOpenVisible = !self.quickOpenPanel.isHidden
+            let globalSearchVisible = !self.globalSearchPanel.isHidden
             let projectManagerVisible = !self.projectManagerPanel.isHidden
-            guard quickOpenVisible || projectManagerVisible else { return event }
+            guard quickOpenVisible || globalSearchVisible || projectManagerVisible else { return event }
 
             if event.type == .keyDown {
                 if event.keyCode == 53 { // Escape closes active overlay regardless of focus
                     if projectManagerVisible {
                         self.projectManagerPanel.closeManager()
+                    }
+                    if globalSearchVisible {
+                        self.globalSearchPanel.closePanel()
                     }
                     if quickOpenVisible {
                         self.quickOpenPanel.closePalette()
@@ -787,6 +819,16 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
                     // Let left-click on a toggle button close via its own action instead of closing and re-opening.
                     if !(event.type == .leftMouseDown && (hitTopProjects || hitSidebarProjects)) {
                         self.projectManagerPanel.closeManager()
+                    }
+                }
+            }
+            if globalSearchVisible {
+                let panelRect = self.globalSearchPanel.convert(self.globalSearchPanel.bounds, to: nil)
+                if !panelRect.contains(point) {
+                    let hitSidebarSearch = !self.fileTree.containerView.isHidden &&
+                        self.fileTree.isPointInSearchButton(point)
+                    if !(event.type == .leftMouseDown && hitSidebarSearch) {
+                        self.globalSearchPanel.closePanel()
                     }
                 }
             }
@@ -818,6 +860,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         if !projectManagerPanel.isHidden {
             projectManagerPanel.closeManager()
         }
+        if !globalSearchPanel.isHidden {
+            globalSearchPanel.closePanel()
+        }
         if !quickOpenPanel.isHidden {
             quickOpenPanel.closePalette()
             return
@@ -828,6 +873,23 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         quickOpenPanel.openPalette()
     }
 
+    func showGlobalSearch() {
+        if !projectManagerPanel.isHidden {
+            projectManagerPanel.closeManager()
+        }
+        if !quickOpenPanel.isHidden {
+            quickOpenPanel.closePalette()
+        }
+        if !globalSearchPanel.isHidden {
+            globalSearchPanel.closePanel()
+            return
+        }
+        let targetFolder = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
+        let selected = (textView.string as NSString).substring(with: textView.selectedRange())
+        let initialQuery = (!selected.isEmpty && !selected.contains("\n")) ? selected : nil
+        globalSearchPanel.openPanel(folderURL: targetFolder, initialQuery: initialQuery)
+    }
+
     @objc private func projectManagerButtonClicked() {
         showProjectManager()
     }
@@ -835,6 +897,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     func showProjectManager() {
         if !quickOpenPanel.isHidden {
             quickOpenPanel.closePalette()
+        }
+        if !globalSearchPanel.isHidden {
+            globalSearchPanel.closePanel()
         }
         if !projectManagerPanel.isHidden {
             projectManagerPanel.closeManager()
@@ -979,7 +1044,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         window?.makeFirstResponder(textView)
     }
 
-    func openFile(_ url: URL) {
+    func openFile(_ url: URL, line: Int? = nil, column: Int? = nil, matchLength: Int? = nil) {
         enterWorkspaceIfNeeded()
         if editorPreviewSplitView.isHidden {
             editorPreviewSplitView.isHidden = false
@@ -1007,14 +1072,43 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             if let tc = textView.textContainer {
                 textView.layoutManager?.ensureLayout(for: tc)
             }
-            textView.setSelectedRange(NSRange(location: 0, length: 0))
-            textView.scrollToBeginningOfDocument(nil)
+            if let line = line {
+                selectLocation(line: line, column: column ?? 0, length: matchLength ?? 0)
+            } else {
+                textView.setSelectedRange(NSRange(location: 0, length: 0))
+                textView.scrollToBeginningOfDocument(nil)
+            }
             textView.needsDisplay = true
             updateChrome()
             window?.makeFirstResponder(textView)
         } catch {
             let alert = NSAlert(error: error)
             alert.runModal()
+        }
+    }
+
+    private func selectLocation(line: Int, column: Int, length: Int) {
+        let nsString = textView.string as NSString
+        let totalLength = nsString.length
+        var currentLine = 1
+        var lineStart = 0
+
+        while currentLine < line && lineStart < totalLength {
+            let lineRange = nsString.lineRange(for: NSRange(location: lineStart, length: 0))
+            lineStart = NSMaxRange(lineRange)
+            currentLine += 1
+        }
+
+        let targetLineRange = nsString.lineRange(for: NSRange(location: min(lineStart, totalLength), length: 0))
+        let clampedCol = min(max(0, column), targetLineRange.length)
+        let loc = min(targetLineRange.location + clampedCol, totalLength)
+        let len = min(max(0, length), totalLength - loc)
+        let selection = NSRange(location: loc, length: len)
+
+        textView.setSelectedRange(selection)
+        textView.scrollRangeToVisible(selection)
+        if len > 0 {
+            textView.showFindIndicator(for: selection)
         }
     }
 

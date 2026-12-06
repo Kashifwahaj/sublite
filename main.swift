@@ -248,6 +248,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let replaceItem = NSMenuItem(title: "Find & Replace...", action: #selector(showReplace), keyEquivalent: "f")
         replaceItem.keyEquivalentModifierMask = [.command, .option]
         editMenu.addItem(replaceItem)
+        let globalSearchItem = NSMenuItem(title: "Find in Folder...", action: #selector(showGlobalSearch), keyEquivalent: "F")
+        globalSearchItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(globalSearchItem)
         editMenu.addItem(withTitle: "Find Next", action: #selector(findNext), keyEquivalent: "g")
         let findPrev = NSMenuItem(title: "Find Previous", action: #selector(findPrevious), keyEquivalent: "G")
         findPrev.keyEquivalentModifierMask = [.command, .shift]
@@ -310,6 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func saveFileAs() { activeEditorController?.saveFileAs() }
     @objc private func showFind() { activeEditorController?.showFindBar(focusReplace: false) }
     @objc private func showReplace() { activeEditorController?.showFindBar(focusReplace: true) }
+    @objc private func showGlobalSearch() { activeEditorController?.showGlobalSearch() }
     @objc private func findNext() { activeEditorController?.stepMatch(delta: 1) }
     @objc private func findPrevious() { activeEditorController?.stepMatch(delta: -1) }
     @objc private func toggleSidebar() { activeEditorController?.toggleSidebar() }

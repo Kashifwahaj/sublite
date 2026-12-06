@@ -21,7 +21,7 @@ final class FileNode {
         let items = (try? fm.contentsOfDirectory(
             at: url,
             includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
+            options: []
         )) ?? []
 
         let nodes = items
@@ -69,6 +69,12 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     let scrollView = NSScrollView()
     let outlineView = NSOutlineView()
     private let headerLabel = NSTextField(labelWithString: "EXPLORER")
+    private let searchBtn = HandCursorButton(
+        image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search in Folder")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)) ?? NSImage(),
+        target: nil,
+        action: nil
+    )
     private let refreshBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh Explorer")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)) ?? NSImage(),
@@ -105,6 +111,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }()
     var onSelectFile: ((URL) -> Void)?
     var onOpenFolderRequested: (() -> Void)?
+    var onShowGlobalSearch: (() -> Void)?
     var onShowProjectManager: (() -> Void)?
     var onDropURLs: (([URL]) -> Void)? {
         didSet {
@@ -133,6 +140,14 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        searchBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20, circular: true)
+        searchBtn.imagePosition = .imageOnly
+        searchBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        searchBtn.toolTip = "Search in Folder (⇧⌘F)"
+        searchBtn.target = self
+        searchBtn.action = #selector(searchClicked)
+        searchBtn.translatesAutoresizingMaskIntoConstraints = false
+
         refreshBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 20, circular: true)
         refreshBtn.imagePosition = .imageOnly
         refreshBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -159,6 +174,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let header = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(headerLabel)
+        header.addSubview(searchBtn)
         header.addSubview(refreshBtn)
         header.addSubview(projectsBtn)
         header.addSubview(openBtn)
@@ -194,7 +210,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             header.heightAnchor.constraint(equalToConstant: 30),
 
             headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
-            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: refreshBtn.leadingAnchor, constant: -6),
+            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: searchBtn.leadingAnchor, constant: -6),
             headerLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             openBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
@@ -206,6 +222,9 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
             refreshBtn.trailingAnchor.constraint(equalTo: projectsBtn.leadingAnchor, constant: -4),
             refreshBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
+            searchBtn.trailingAnchor.constraint(equalTo: refreshBtn.leadingAnchor, constant: -4),
+            searchBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
             scrollView.topAnchor.constraint(equalTo: header.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
@@ -215,6 +234,15 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     @objc private func openFolderClicked() {
         onOpenFolderRequested?()
+    }
+
+    @objc private func searchClicked() {
+        onShowGlobalSearch?()
+    }
+
+    func isPointInSearchButton(_ windowPoint: NSPoint) -> Bool {
+        guard !searchBtn.isHidden, searchBtn.window != nil else { return false }
+        return searchBtn.convert(searchBtn.bounds, to: nil).contains(windowPoint)
     }
 
     @objc private func projectsClicked() {
