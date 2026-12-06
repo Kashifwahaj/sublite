@@ -1,23 +1,32 @@
-# Build artifacts
+# Build artifacts & binaries
 SubLite.app/
 /main
 *.dmg
 *.zip
+*.tar.gz
 dmg_stage/
 *.dSYM/
 *.o
+*.a
+*.dylib
 .build/
 
-# macOS
+# macOS system files
 .DS_Store
 .AppleDouble
 .LSOverride
 ._*
+.Spotlight-V100
+.Trashes
 
 # Xcode / SwiftPM / Editors
 xcuserdata/
 *.xcworkspace/
 *.xcodeproj/
+DerivedData/
 .swiftpm/
 .vscode/
 .idea/
+*.swp
+*.swo
+*~

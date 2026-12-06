@@ -188,10 +188,31 @@ final class SyntaxHighlighter {
     private static let hexColorRegex = try! NSRegularExpression(pattern: "#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\\b")
 
     private static let jsRules: [Rule] = [
-        makeRule("\\b(const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|default|try|catch|finally|throw|new|class|extends|super|import|export|from|as|async|await|typeof|instanceof|in|of|this|null|undefined|true|false|interface|type|enum|implements|public|private|protected|readonly)\\b", Theme.keyword),
+        makeRule("\\b(const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|default|try|catch|finally|throw|new|class|extends|super|import|export|from|as|async|await|typeof|instanceof|in|of|this|null|undefined|true|false|delete|void|yield|debugger|with|static|get|set)\\b", Theme.keyword),
         makeRule("\\b(console|window|document|Array|Object|String|Number|Boolean|Promise|Map|Set|JSON|Math|Date|Error|RegExp|fetch|setTimeout|setInterval)\\b", Theme.typeOrTag),
         makeRule("\\b([A-Za-z_$][A-Za-z0-9_$]*)\\s*(?=\\()", Theme.function, group: 1),
         makeRule("\\b\\d+(\\.\\d+)?\\b", Theme.number),
+        makeRule("`(?:\\\\.|[^`\\\\])*`|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
+        makeRule("//.*", Theme.comment),
+        makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
+    ]
+
+    private static let tsRules: [Rule] = [
+        // PascalCase types, interfaces, classes, enums, and React components
+        makeRule("\\b[A-Z][A-Za-z0-9_]*\\b", Theme.typeOrTag),
+        // Built-in primitive & TypeScript utility types
+        makeRule("\\b(string|number|boolean|any|unknown|never|void|object|symbol|bigint|console|window|document|Array|ReadonlyArray|Object|String|Number|Boolean|Promise|Map|Set|WeakMap|WeakSet|Record|Partial|Required|Readonly|Pick|Omit|Exclude|Extract|NonNullable|ReturnType|Parameters|InstanceType|Awaited|JSON|Math|Date|Error|RegExp|fetch|setTimeout|setInterval)\\b", Theme.typeOrTag),
+        // Object / interface / type property names (e.g. `foo?: string`)
+        makeRule("\\b([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\??:(?!:)", Theme.attribute, group: 1),
+        // Decorators (e.g. @Component, @Injectable)
+        makeRule("@[A-Za-z_$][A-Za-z0-9_$]*", Theme.attribute),
+        // TypeScript & JavaScript keywords
+        makeRule("\\b(abstract|as|asserts|async|await|break|case|catch|class|const|continue|debugger|declare|default|delete|do|else|enum|export|extends|false|finally|for|from|function|get|if|implements|import|in|infer|instanceof|interface|is|keyof|let|module|namespace|new|null|of|override|package|private|protected|public|readonly|return|satisfies|set|static|super|switch|this|throw|true|try|type|typeof|undefined|unique|var|while|with|yield)\\b", Theme.keyword),
+        // Function & generic function calls (e.g. useState<string>(...))
+        makeRule("\\b([A-Za-z_$][A-Za-z0-9_$]*)\\s*(?:<[^<>\\n]+>)?\\s*(?=\\()", Theme.function, group: 1),
+        // Numeric literals (hex, binary, octal, underscores, scientific, bigint)
+        makeRule("\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)n?\\b", Theme.number),
+        // Strings & template literals
         makeRule("`(?:\\\\.|[^`\\\\])*`|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
         makeRule("//.*", Theme.comment),
         makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
@@ -296,7 +317,8 @@ final class SyntaxHighlighter {
 
         let rules: [Rule]
         switch language {
-        case .javascript, .typescript: rules = jsRules
+        case .javascript: rules = jsRules
+        case .typescript: rules = tsRules
         case .html: rules = htmlRules
         case .css: rules = cssRules
         case .json: rules = jsonRules
