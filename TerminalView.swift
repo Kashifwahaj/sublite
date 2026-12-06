@@ -903,6 +903,12 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
     }
 }
 
+private enum VoiceToolbarState {
+    case initial
+    case aiReady
+    case voiceActive
+}
+
 private final class TerminalSession {
     let id: Int
     var title: String
@@ -914,6 +920,8 @@ private final class TerminalSession {
     var pendingUTF8 = Data()
     var workingDirectory: URL?
     var isStarted = false
+    var voiceState: VoiceToolbarState = .initial
+    var isVoiceMuted = false
 
     init(id: Int, workingDirectory: URL?) {
         self.id = id
@@ -1122,6 +1130,7 @@ final class TerminalView: NSView {
     private let header = TerminalHeaderView()
     private let grip = DragGripView(tooltip: "Drag Terminal to Reposition")
     private let tabsStack = NSStackView()
+    private let controlsStack = NSStackView()
     private let contentHost = NSView()
     private var playBtn: HandCursorButton!
     private var agentBtn: HandCursorButton!
@@ -1393,6 +1402,7 @@ final class TerminalView: NSView {
         }
 
         voiceStopBtn = makeSymbolButton("stop.circle", action: #selector(voiceStopClicked), tooltip: "")
+        voiceStopBtn.contentTintColor = NSColor(hex: 0xE06C75)
         voiceStopBtn.onRightClick = { [weak self] in self?.showVoiceStopCommandEditor() }
         refreshVoiceStopShortcutButton()
         voiceStopShortcutObserver = NotificationCenter.default.addObserver(
@@ -1402,6 +1412,18 @@ final class TerminalView: NSView {
         ) { [weak self] _ in
             self?.refreshVoiceStopShortcutButton()
         }
+
+        controlsStack.orientation = .horizontal
+        controlsStack.spacing = 6
+        controlsStack.alignment = .centerY
+        controlsStack.translatesAutoresizingMaskIntoConstraints = false
+        controlsStack.addArrangedSubview(playBtn)
+        controlsStack.addArrangedSubview(agentBtn)
+        controlsStack.addArrangedSubview(liveBtn)
+        controlsStack.addArrangedSubview(micBtn)
+        controlsStack.addArrangedSubview(voiceMuteBtn)
+        controlsStack.addArrangedSubview(voiceStopBtn)
+
         let addBtn = makeSymbolButton("plus", action: #selector(addTerminalClicked), tooltip: "New Terminal Tab")
         let splitBtn = makeHeaderButton("Split", action: #selector(splitPaneClicked), tooltip: "New Parallel Terminal Pane")
         let killBtn = makeSymbolButton("trash", action: #selector(killActiveClicked), tooltip: "Kill Terminal")
@@ -1410,12 +1432,7 @@ final class TerminalView: NSView {
 
         header.addSubview(grip)
         header.addSubview(tabsStack)
-        header.addSubview(playBtn)
-        header.addSubview(agentBtn)
-        header.addSubview(liveBtn)
-        header.addSubview(micBtn)
-        header.addSubview(voiceMuteBtn)
-        header.addSubview(voiceStopBtn)
+        header.addSubview(controlsStack)
         header.addSubview(addBtn)
         header.addSubview(splitBtn)
         header.addSubview(killBtn)
@@ -1439,7 +1456,7 @@ final class TerminalView: NSView {
 
             tabsStack.leadingAnchor.constraint(equalTo: grip.trailingAnchor, constant: 6),
             tabsStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            tabsStack.trailingAnchor.constraint(lessThanOrEqualTo: playBtn.leadingAnchor, constant: -8),
+            tabsStack.trailingAnchor.constraint(lessThanOrEqualTo: controlsStack.leadingAnchor, constant: -8),
 
             closeBtn.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
             closeBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
@@ -1456,29 +1473,16 @@ final class TerminalView: NSView {
             addBtn.trailingAnchor.constraint(equalTo: splitBtn.leadingAnchor, constant: -6),
             addBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
-            voiceStopBtn.trailingAnchor.constraint(equalTo: addBtn.leadingAnchor, constant: -6),
-            voiceStopBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            voiceMuteBtn.trailingAnchor.constraint(equalTo: voiceStopBtn.leadingAnchor, constant: -6),
-            voiceMuteBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            micBtn.trailingAnchor.constraint(equalTo: voiceMuteBtn.leadingAnchor, constant: -6),
-            micBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            liveBtn.trailingAnchor.constraint(equalTo: micBtn.leadingAnchor, constant: -6),
-            liveBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            agentBtn.trailingAnchor.constraint(equalTo: liveBtn.leadingAnchor, constant: -6),
-            agentBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-
-            playBtn.trailingAnchor.constraint(equalTo: agentBtn.leadingAnchor, constant: -6),
-            playBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            controlsStack.trailingAnchor.constraint(equalTo: addBtn.leadingAnchor, constant: -6),
+            controlsStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             contentHost.topAnchor.constraint(equalTo: header.bottomAnchor),
             contentHost.leadingAnchor.constraint(equalTo: leadingAnchor),
             contentHost.trailingAnchor.constraint(equalTo: trailingAnchor),
             contentHost.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
+
+        updateVoiceControlsUI()
     }
 
     private func makeHeaderButton(_ title: String, action: Selector, tooltip: String) -> HandCursorButton {
@@ -1535,12 +1539,79 @@ final class TerminalView: NSView {
         }
     }
 
+    private var activeVoiceState: VoiceToolbarState {
+        get {
+            guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return .initial }
+            return sessions[activeSessionIndex].voiceState
+        }
+        set {
+            guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return }
+            sessions[activeSessionIndex].voiceState = newValue
+            updateVoiceControlsUI()
+        }
+    }
+
+    private var activeVoiceMuted: Bool {
+        get {
+            guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return false }
+            return sessions[activeSessionIndex].isVoiceMuted
+        }
+        set {
+            guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return }
+            sessions[activeSessionIndex].isVoiceMuted = newValue
+            updateVoiceControlsUI()
+        }
+    }
+
+    private func updateVoiceControlsUI() {
+        let state = activeVoiceState
+        let muted = activeVoiceMuted
+
+        playBtn.isHidden = false
+        agentBtn.isHidden = false
+        liveBtn.isHidden = (state != .aiReady)
+        micBtn.isHidden = (state != .aiReady)
+        voiceMuteBtn.isHidden = (state != .voiceActive)
+        voiceStopBtn.isHidden = (state != .voiceActive)
+
+        updateMuteButtonAppearance(muted: muted)
+        refreshVoiceMuteShortcutButton()
+    }
+
+    private func updateMuteButtonAppearance(muted: Bool) {
+        let symbolName = muted ? "speaker.slash.fill" : "speaker.slash"
+        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: muted ? "Unmute Voice" : "Mute Voice")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)) {
+            voiceMuteBtn.image = img
+        }
+        if #available(macOS 26.0, *) {
+            if muted {
+                voiceMuteBtn.tintProminence = .primary
+                voiceMuteBtn.bezelColor = .systemGreen
+                voiceMuteBtn.contentTintColor = .white
+            } else {
+                voiceMuteBtn.tintProminence = .none
+                voiceMuteBtn.bezelColor = nil
+                voiceMuteBtn.contentTintColor = nil
+            }
+        } else {
+            if muted {
+                voiceMuteBtn.bezelColor = .systemGreen
+                voiceMuteBtn.contentTintColor = .systemGreen
+            } else {
+                voiceMuteBtn.bezelColor = nil
+                voiceMuteBtn.contentTintColor = NSColor(white: 0.92, alpha: 1.0)
+            }
+        }
+    }
+
     private func refreshVoiceMuteShortcutButton() {
         let cmd = Self.terminalVoiceMuteCommand
+        let stateLabel = activeVoiceMuted ? "Unmute Voice" : "Mute Voice"
         if cmd.isEmpty {
-            voiceMuteBtn.toolTip = "Mute Voice Command (Click or Right-click to set command)"
+            voiceMuteBtn.toolTip = "\(stateLabel) (Click or Right-click to set command)"
         } else {
-            voiceMuteBtn.toolTip = "Run \"\(cmd)\" in Terminal (Right-click to change command)"
+            voiceMuteBtn.toolTip = "\(stateLabel) — \"\(cmd)\" (Right-click to change command)"
         }
     }
 
@@ -1553,69 +1624,87 @@ final class TerminalView: NSView {
         }
     }
 
-    private func showPlayCommandEditor() {
+    private func showPlayCommandEditor(runAfterSave: Bool = false) {
         showCommandEditor(
             title: "Run Command in New Terminal",
             placeholder: "e.g. npm run dev",
             initialCommand: Self.terminalPlayCommand,
             anchor: playBtn
-        ) { newCommand in
+        ) { [weak self] newCommand in
             Self.terminalPlayCommand = newCommand
+            if runAfterSave {
+                self?.playShortcutClicked()
+            }
         }
     }
 
-    private func showAgentCommandEditor() {
+    private func showAgentCommandEditor(runAfterSave: Bool = false) {
         showCommandEditor(
             title: "AI Shortcut Command",
             placeholder: "e.g. claude or agy init",
             initialCommand: Self.terminalShortcutCommand,
             anchor: agentBtn
-        ) { newCommand in
+        ) { [weak self] newCommand in
             Self.terminalShortcutCommand = newCommand
+            if runAfterSave {
+                self?.agentShortcutClicked()
+            }
         }
     }
 
-    func showLiveCommandEditor() {
+    func showLiveCommandEditor(runAfterSave: Bool = false) {
         showCommandEditor(
             title: "Live Voice Command",
             placeholder: "e.g. /voice live",
             initialCommand: Self.terminalLiveCommand,
             anchor: liveBtn
-        ) { newCommand in
+        ) { [weak self] newCommand in
             Self.terminalLiveCommand = newCommand
+            if runAfterSave {
+                self?.liveClicked()
+            }
         }
     }
 
-    func showMicCommandEditor() {
+    func showMicCommandEditor(runAfterSave: Bool = false) {
         showCommandEditor(
             title: "Mic Shortcut Command",
             placeholder: "e.g. /voice or /voice dictate",
             initialCommand: Self.terminalMicCommand,
             anchor: micBtn
-        ) { newCommand in
+        ) { [weak self] newCommand in
             Self.terminalMicCommand = newCommand
+            if runAfterSave {
+                self?.micClicked()
+            }
         }
     }
 
-    func showVoiceMuteCommandEditor() {
+    func showVoiceMuteCommandEditor(runAfterSave: Bool = false) {
         showCommandEditor(
             title: "Mute Voice Command",
             placeholder: "e.g. /voice mute",
             initialCommand: Self.terminalVoiceMuteCommand,
             anchor: voiceMuteBtn
-        ) { newCommand in
+        ) { [weak self] newCommand in
             Self.terminalVoiceMuteCommand = newCommand
+            if runAfterSave {
+                self?.voiceMuteClicked()
+            }
         }
     }
 
-    func showVoiceStopCommandEditor() {
+    func showVoiceStopCommandEditor(runAfterSave: Bool = false) {
         showCommandEditor(
             title: "Stop Voice Command",
             placeholder: "e.g. /voice stop",
             initialCommand: Self.terminalVoiceStopCommand,
             anchor: voiceStopBtn
-        ) { newCommand in
+        ) { [weak self] newCommand in
             Self.terminalVoiceStopCommand = newCommand
+            if runAfterSave {
+                self?.voiceStopClicked()
+            }
         }
     }
 
@@ -1736,6 +1825,7 @@ final class TerminalView: NSView {
             canvas.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor)
         ])
         rebuildTabsUI()
+        updateVoiceControlsUI()
         focusTerminal()
     }
 
@@ -1765,10 +1855,14 @@ final class TerminalView: NSView {
         selectSession(at: sender.tag)
     }
 
+    func triggerMicShortcut() {
+        micClicked()
+    }
+
     @objc private func playShortcutClicked() {
         let cmd = Self.terminalPlayCommand
         guard !cmd.isEmpty else {
-            showPlayCommandEditor()
+            showPlayCommandEditor(runAfterSave: true)
             return
         }
         addNewSession()
@@ -1779,50 +1873,71 @@ final class TerminalView: NSView {
     @objc private func agentShortcutClicked() {
         let cmd = Self.terminalShortcutCommand
         guard !cmd.isEmpty else {
-            showAgentCommandEditor()
+            showAgentCommandEditor(runAfterSave: true)
             return
         }
         sendInput("\(cmd)\r")
+        if activeSessionIndex >= 0 && activeSessionIndex < sessions.count {
+            sessions[activeSessionIndex].isVoiceMuted = false
+            sessions[activeSessionIndex].voiceState = .aiReady
+            updateVoiceControlsUI()
+        }
         focusTerminal()
     }
 
     @objc private func liveClicked() {
         let cmd = Self.terminalLiveCommand
         guard !cmd.isEmpty else {
-            showLiveCommandEditor()
+            showLiveCommandEditor(runAfterSave: true)
             return
         }
         sendInput("\(cmd)\r")
+        if activeSessionIndex >= 0 && activeSessionIndex < sessions.count {
+            sessions[activeSessionIndex].isVoiceMuted = false
+            sessions[activeSessionIndex].voiceState = .voiceActive
+            updateVoiceControlsUI()
+        }
         focusTerminal()
     }
 
     @objc private func micClicked() {
         let cmd = Self.terminalMicCommand
         guard !cmd.isEmpty else {
-            showMicCommandEditor()
+            showMicCommandEditor(runAfterSave: true)
             return
         }
         sendInput("\(cmd)\r")
+        if activeSessionIndex >= 0 && activeSessionIndex < sessions.count {
+            sessions[activeSessionIndex].isVoiceMuted = false
+            sessions[activeSessionIndex].voiceState = .voiceActive
+            updateVoiceControlsUI()
+        }
         focusTerminal()
     }
 
     @objc private func voiceMuteClicked() {
         let cmd = Self.terminalVoiceMuteCommand
         guard !cmd.isEmpty else {
-            showVoiceMuteCommandEditor()
+            showVoiceMuteCommandEditor(runAfterSave: true)
             return
         }
         sendInput("\(cmd)\r")
+        activeVoiceMuted.toggle()
         focusTerminal()
     }
 
     @objc private func voiceStopClicked() {
         let cmd = Self.terminalVoiceStopCommand
         guard !cmd.isEmpty else {
-            showVoiceStopCommandEditor()
+            showVoiceStopCommandEditor(runAfterSave: true)
             return
         }
         sendInput("\(cmd)\r")
+        if activeSessionIndex >= 0 && activeSessionIndex < sessions.count {
+            sessions[activeSessionIndex].isVoiceMuted = false
+            sessions[activeSessionIndex].voiceState = .aiReady
+            updateVoiceControlsUI()
+        }
         focusTerminal()
     }
 
@@ -1848,6 +1963,7 @@ final class TerminalView: NSView {
             activeSessionIndex = -1
             for sub in contentHost.subviews { sub.removeFromSuperview() }
             rebuildTabsUI()
+            updateVoiceControlsUI()
             onClose?()
         } else {
             let nextIdx = min(activeSessionIndex, sessions.count - 1)

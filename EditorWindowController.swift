@@ -1148,12 +1148,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             terminalView.ensureStarted(in: dir)
             terminalView.focusTerminal()
         }
-        let cmd = TerminalView.terminalMicCommand
-        if cmd.isEmpty {
-            terminalView.showMicCommandEditor()
-        } else {
-            terminalView.sendInput("\(cmd)\r")
-        }
+        terminalView.triggerMicShortcut()
     }
 
     func toggleTerminalDock() {
