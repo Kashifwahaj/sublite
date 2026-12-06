@@ -114,12 +114,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let openInBrowserBtn = HandCursorButton(title: "Open in Browser", target: nil, action: nil)
     private let topOpenFolderBtn = HandCursorButton(title: "Open Folder", target: nil, action: nil)
     private let topOpenFileBtn = HandCursorButton(title: "Open File", target: nil, action: nil)
-    private let topProjectsBtn = HandCursorButton(
-        image: NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Project Manager")?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)) ?? NSImage(),
-        target: nil,
-        action: nil
-    )
     private let editorDragHandle = DragGripView(tooltip: "Drag Editor to Reposition")
     private let dropPreviewView = NSView()
     private let quickOpenPanel = QuickOpenPanel()
@@ -291,14 +285,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         configureNativeTopBtn(topOpenFolderBtn, "folder", #selector(openFolderDialog))
         configureNativeTopBtn(topOpenFileBtn, "doc", #selector(openFileDialog))
 
-        topProjectsBtn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 11.5, fixedHeight: 24, circular: true)
-        topProjectsBtn.imagePosition = .imageOnly
-        topProjectsBtn.toolTip = "Project Manager (⌥⌘P)"
-        topProjectsBtn.target = self
-        topProjectsBtn.action = #selector(projectManagerButtonClicked)
-        topProjectsBtn.translatesAutoresizingMaskIntoConstraints = false
-        rightPane.addSubview(topProjectsBtn)
-
         editorCloseBtn.applyLiquidGlassStyle(controlSize: .regular, fontSize: 11.5, fixedHeight: 24, circular: true)
         editorCloseBtn.imagePosition = .imageOnly
         editorCloseBtn.toolTip = "Close Editor"
@@ -325,9 +311,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             editorDragPill.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
             editorDragPill.trailingAnchor.constraint(equalTo: editorCloseBtn.leadingAnchor, constant: -6),
 
-            topProjectsBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
-            topProjectsBtn.trailingAnchor.constraint(equalTo: editorDragPill.leadingAnchor, constant: -6),
-
             lineNumberView.topAnchor.constraint(equalTo: rightPane.topAnchor),
             lineNumberView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
             lineNumberView.bottomAnchor.constraint(equalTo: findBar.topAnchor),
@@ -344,10 +327,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             findBarHeightConstraint,
 
             openInBrowserBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
-            openInBrowserBtn.trailingAnchor.constraint(equalTo: topProjectsBtn.leadingAnchor, constant: -6),
+            openInBrowserBtn.trailingAnchor.constraint(equalTo: editorDragPill.leadingAnchor, constant: -6),
 
             topOpenFolderBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
-            topOpenFolderBtn.trailingAnchor.constraint(equalTo: topProjectsBtn.leadingAnchor, constant: -6),
+            topOpenFolderBtn.trailingAnchor.constraint(equalTo: editorDragPill.leadingAnchor, constant: -6),
 
             topOpenFileBtn.centerYAnchor.constraint(equalTo: editorCloseBtn.centerYAnchor),
             topOpenFileBtn.trailingAnchor.constraint(equalTo: topOpenFolderBtn.leadingAnchor, constant: -6)
@@ -649,12 +632,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             if projectManagerVisible {
                 let panelRect = self.projectManagerPanel.convert(self.projectManagerPanel.bounds, to: nil)
                 if !panelRect.contains(point) {
-                    let hitTopProjects = !self.topProjectsBtn.isHidden &&
-                        self.topProjectsBtn.convert(self.topProjectsBtn.bounds, to: nil).contains(point)
                     let hitSidebarProjects = !self.fileTree.containerView.isHidden &&
                         self.fileTree.isPointInProjectsButton(point)
                     // Let left-click on a toggle button close via its own action instead of closing and re-opening.
-                    if !(event.type == .leftMouseDown && (hitTopProjects || hitSidebarProjects)) {
+                    if !(event.type == .leftMouseDown && hitSidebarProjects) {
                         self.projectManagerPanel.closeManager()
                     }
                 }
@@ -725,10 +706,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let selected = (textView.string as NSString).substring(with: textView.selectedRange())
         let initialQuery = (!selected.isEmpty && !selected.contains("\n")) ? selected : nil
         globalSearchPanel.openPanel(folderURL: targetFolder, initialQuery: initialQuery)
-    }
-
-    @objc private func projectManagerButtonClicked() {
-        showProjectManager()
     }
 
     func showProjectManager() {

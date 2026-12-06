@@ -1125,11 +1125,17 @@ final class TerminalView: NSView {
     private let contentHost = NSView()
     private var playBtn: HandCursorButton!
     private var agentBtn: HandCursorButton!
+    private var liveBtn: HandCursorButton!
     private var micBtn: HandCursorButton!
+    private var voiceMuteBtn: HandCursorButton!
+    private var voiceStopBtn: HandCursorButton!
     private var commandEditorPopover: NSPopover?
     private var shortcutObserver: NSObjectProtocol?
     private var playShortcutObserver: NSObjectProtocol?
+    private var liveShortcutObserver: NSObjectProtocol?
     private var micShortcutObserver: NSObjectProtocol?
+    private var voiceMuteShortcutObserver: NSObjectProtocol?
+    private var voiceStopShortcutObserver: NSObjectProtocol?
 
     private static let fontSizeKey = "SubLite.TerminalFontSize"
     private static let defaultFontSize: CGFloat = 12.5
@@ -1137,8 +1143,32 @@ final class TerminalView: NSView {
     private static let terminalShortcutDidChangeNotification = Notification.Name("SubLite.TerminalShortcutCommandDidChange")
     private static let terminalPlayCommandKey = "SubLite.TerminalPlayCommand"
     private static let terminalPlayDidChangeNotification = Notification.Name("SubLite.TerminalPlayCommandDidChange")
+    private static let terminalLiveCommandKey = "SubLite.TerminalLiveCommand"
+    private static let terminalLiveDidChangeNotification = Notification.Name("SubLite.TerminalLiveCommandDidChange")
     private static let terminalMicCommandKey = "SubLite.TerminalMicCommand"
     private static let terminalMicDidChangeNotification = Notification.Name("SubLite.TerminalMicCommandDidChange")
+    private static let terminalVoiceMuteCommandKey = "SubLite.TerminalVoiceMuteCommand"
+    private static let terminalVoiceMuteDidChangeNotification = Notification.Name("SubLite.TerminalVoiceMuteCommandDidChange")
+    private static let defaultVoiceMuteCommand = "/voice mute"
+    private static let terminalVoiceStopCommandKey = "SubLite.TerminalVoiceStopCommand"
+    private static let terminalVoiceStopDidChangeNotification = Notification.Name("SubLite.TerminalVoiceStopCommandDidChange")
+    private static let defaultVoiceStopCommand = "/voice stop"
+
+    static var terminalLiveCommand: String {
+        get {
+            UserDefaults.standard.string(forKey: terminalLiveCommandKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: terminalLiveCommandKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: terminalLiveCommandKey)
+            }
+            NotificationCenter.default.post(name: terminalLiveDidChangeNotification, object: nil)
+        }
+    }
 
     static var terminalMicCommand: String {
         get {
@@ -1153,6 +1183,34 @@ final class TerminalView: NSView {
                 UserDefaults.standard.set(trimmed, forKey: terminalMicCommandKey)
             }
             NotificationCenter.default.post(name: terminalMicDidChangeNotification, object: nil)
+        }
+    }
+
+    static var terminalVoiceMuteCommand: String {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: terminalVoiceMuteCommandKey) else {
+                return defaultVoiceMuteCommand
+            }
+            return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            UserDefaults.standard.set(trimmed, forKey: terminalVoiceMuteCommandKey)
+            NotificationCenter.default.post(name: terminalVoiceMuteDidChangeNotification, object: nil)
+        }
+    }
+
+    static var terminalVoiceStopCommand: String {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: terminalVoiceStopCommandKey) else {
+                return defaultVoiceStopCommand
+            }
+            return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            UserDefaults.standard.set(trimmed, forKey: terminalVoiceStopCommandKey)
+            NotificationCenter.default.post(name: terminalVoiceStopDidChangeNotification, object: nil)
         }
     }
 
@@ -1252,7 +1310,16 @@ final class TerminalView: NSView {
         if let observer = playShortcutObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = liveShortcutObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         if let observer = micShortcutObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = voiceMuteShortcutObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = voiceStopShortcutObserver {
             NotificationCenter.default.removeObserver(observer)
         }
         for s in sessions { s.stop() }
@@ -1292,6 +1359,17 @@ final class TerminalView: NSView {
             self?.refreshAgentShortcutButton()
         }
 
+        liveBtn = makeSymbolButton("waveform", action: #selector(liveClicked), tooltip: "")
+        liveBtn.onRightClick = { [weak self] in self?.showLiveCommandEditor() }
+        refreshLiveShortcutButton()
+        liveShortcutObserver = NotificationCenter.default.addObserver(
+            forName: Self.terminalLiveDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshLiveShortcutButton()
+        }
+
         micBtn = makeSymbolButton("mic", action: #selector(micClicked), tooltip: "")
         micBtn.onRightClick = { [weak self] in self?.showMicCommandEditor() }
         refreshMicShortcutButton()
@@ -1301,6 +1379,28 @@ final class TerminalView: NSView {
             queue: .main
         ) { [weak self] _ in
             self?.refreshMicShortcutButton()
+        }
+
+        voiceMuteBtn = makeSymbolButton("speaker.slash", action: #selector(voiceMuteClicked), tooltip: "")
+        voiceMuteBtn.onRightClick = { [weak self] in self?.showVoiceMuteCommandEditor() }
+        refreshVoiceMuteShortcutButton()
+        voiceMuteShortcutObserver = NotificationCenter.default.addObserver(
+            forName: Self.terminalVoiceMuteDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshVoiceMuteShortcutButton()
+        }
+
+        voiceStopBtn = makeSymbolButton("stop.circle", action: #selector(voiceStopClicked), tooltip: "")
+        voiceStopBtn.onRightClick = { [weak self] in self?.showVoiceStopCommandEditor() }
+        refreshVoiceStopShortcutButton()
+        voiceStopShortcutObserver = NotificationCenter.default.addObserver(
+            forName: Self.terminalVoiceStopDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshVoiceStopShortcutButton()
         }
         let addBtn = makeSymbolButton("plus", action: #selector(addTerminalClicked), tooltip: "New Terminal Tab")
         let splitBtn = makeHeaderButton("Split", action: #selector(splitPaneClicked), tooltip: "New Parallel Terminal Pane")
@@ -1312,7 +1412,10 @@ final class TerminalView: NSView {
         header.addSubview(tabsStack)
         header.addSubview(playBtn)
         header.addSubview(agentBtn)
+        header.addSubview(liveBtn)
         header.addSubview(micBtn)
+        header.addSubview(voiceMuteBtn)
+        header.addSubview(voiceStopBtn)
         header.addSubview(addBtn)
         header.addSubview(splitBtn)
         header.addSubview(killBtn)
@@ -1353,10 +1456,19 @@ final class TerminalView: NSView {
             addBtn.trailingAnchor.constraint(equalTo: splitBtn.leadingAnchor, constant: -6),
             addBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
-            micBtn.trailingAnchor.constraint(equalTo: addBtn.leadingAnchor, constant: -6),
+            voiceStopBtn.trailingAnchor.constraint(equalTo: addBtn.leadingAnchor, constant: -6),
+            voiceStopBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            voiceMuteBtn.trailingAnchor.constraint(equalTo: voiceStopBtn.leadingAnchor, constant: -6),
+            voiceMuteBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            micBtn.trailingAnchor.constraint(equalTo: voiceMuteBtn.leadingAnchor, constant: -6),
             micBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
-            agentBtn.trailingAnchor.constraint(equalTo: micBtn.leadingAnchor, constant: -6),
+            liveBtn.trailingAnchor.constraint(equalTo: micBtn.leadingAnchor, constant: -6),
+            liveBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            agentBtn.trailingAnchor.constraint(equalTo: liveBtn.leadingAnchor, constant: -6),
             agentBtn.centerYAnchor.constraint(equalTo: header.centerYAnchor),
 
             playBtn.trailingAnchor.constraint(equalTo: agentBtn.leadingAnchor, constant: -6),
@@ -1405,12 +1517,39 @@ final class TerminalView: NSView {
         }
     }
 
+    private func refreshLiveShortcutButton() {
+        let cmd = Self.terminalLiveCommand
+        if cmd.isEmpty {
+            liveBtn.toolTip = "Live Voice Command (Click or Right-click to set command)"
+        } else {
+            liveBtn.toolTip = "Run \"\(cmd)\" in Terminal (Right-click to change command)"
+        }
+    }
+
     private func refreshMicShortcutButton() {
         let cmd = Self.terminalMicCommand
         if cmd.isEmpty {
             micBtn.toolTip = "Voice Command — ⌘⇧V (Click or Right-click to set command)"
         } else {
             micBtn.toolTip = "Run \"\(cmd)\" in Terminal — ⌘⇧V (Right-click to change command)"
+        }
+    }
+
+    private func refreshVoiceMuteShortcutButton() {
+        let cmd = Self.terminalVoiceMuteCommand
+        if cmd.isEmpty {
+            voiceMuteBtn.toolTip = "Mute Voice Command (Click or Right-click to set command)"
+        } else {
+            voiceMuteBtn.toolTip = "Run \"\(cmd)\" in Terminal (Right-click to change command)"
+        }
+    }
+
+    private func refreshVoiceStopShortcutButton() {
+        let cmd = Self.terminalVoiceStopCommand
+        if cmd.isEmpty {
+            voiceStopBtn.toolTip = "Stop Voice Command (Click or Right-click to set command)"
+        } else {
+            voiceStopBtn.toolTip = "Run \"\(cmd)\" in Terminal (Right-click to change command)"
         }
     }
 
@@ -1436,6 +1575,17 @@ final class TerminalView: NSView {
         }
     }
 
+    func showLiveCommandEditor() {
+        showCommandEditor(
+            title: "Live Voice Command",
+            placeholder: "e.g. /voice live",
+            initialCommand: Self.terminalLiveCommand,
+            anchor: liveBtn
+        ) { newCommand in
+            Self.terminalLiveCommand = newCommand
+        }
+    }
+
     func showMicCommandEditor() {
         showCommandEditor(
             title: "Mic Shortcut Command",
@@ -1444,6 +1594,28 @@ final class TerminalView: NSView {
             anchor: micBtn
         ) { newCommand in
             Self.terminalMicCommand = newCommand
+        }
+    }
+
+    func showVoiceMuteCommandEditor() {
+        showCommandEditor(
+            title: "Mute Voice Command",
+            placeholder: "e.g. /voice mute",
+            initialCommand: Self.terminalVoiceMuteCommand,
+            anchor: voiceMuteBtn
+        ) { newCommand in
+            Self.terminalVoiceMuteCommand = newCommand
+        }
+    }
+
+    func showVoiceStopCommandEditor() {
+        showCommandEditor(
+            title: "Stop Voice Command",
+            placeholder: "e.g. /voice stop",
+            initialCommand: Self.terminalVoiceStopCommand,
+            anchor: voiceStopBtn
+        ) { newCommand in
+            Self.terminalVoiceStopCommand = newCommand
         }
     }
 
@@ -1614,10 +1786,40 @@ final class TerminalView: NSView {
         focusTerminal()
     }
 
+    @objc private func liveClicked() {
+        let cmd = Self.terminalLiveCommand
+        guard !cmd.isEmpty else {
+            showLiveCommandEditor()
+            return
+        }
+        sendInput("\(cmd)\r")
+        focusTerminal()
+    }
+
     @objc private func micClicked() {
         let cmd = Self.terminalMicCommand
         guard !cmd.isEmpty else {
             showMicCommandEditor()
+            return
+        }
+        sendInput("\(cmd)\r")
+        focusTerminal()
+    }
+
+    @objc private func voiceMuteClicked() {
+        let cmd = Self.terminalVoiceMuteCommand
+        guard !cmd.isEmpty else {
+            showVoiceMuteCommandEditor()
+            return
+        }
+        sendInput("\(cmd)\r")
+        focusTerminal()
+    }
+
+    @objc private func voiceStopClicked() {
+        let cmd = Self.terminalVoiceStopCommand
+        guard !cmd.isEmpty else {
+            showVoiceStopCommandEditor()
             return
         }
         sendInput("\(cmd)\r")

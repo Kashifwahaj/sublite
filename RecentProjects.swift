@@ -279,7 +279,10 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
     private let onboardingCard = NSView()
     private let playCommandField = NSTextField()
     private let aiCommandField = NSTextField()
+    private let liveCommandField = NSTextField()
     private let micCommandField = NSTextField()
+    private let voiceMuteCommandField = NSTextField()
+    private let voiceStopCommandField = NSTextField()
 
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
@@ -516,6 +519,18 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
             suggestionAction: #selector(applyAISuggestion(_:))
         )
 
+        let liveSection = makeCommandSection(
+            title: "Live Voice Command (🎙️)",
+            field: liveCommandField,
+            placeholder: "e.g. /voice live",
+            suggestionRows: [
+                [
+                    ("Antigravity: /voice live", "/voice live")
+                ]
+            ],
+            suggestionAction: #selector(applyLiveSuggestion(_:))
+        )
+
         let micSection = makeCommandSection(
             title: "Mic Command (🎤 — ⌘⇧V)",
             field: micCommandField,
@@ -529,7 +544,31 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
             suggestionAction: #selector(applyMicSuggestion(_:))
         )
 
-        let sectionsStack = NSStackView(views: [playSection, aiSection, micSection])
+        let voiceMuteSection = makeCommandSection(
+            title: "Mute Voice Command (🔇)",
+            field: voiceMuteCommandField,
+            placeholder: "e.g. /voice mute",
+            suggestionRows: [
+                [
+                    ("Antigravity: /voice mute", "/voice mute")
+                ]
+            ],
+            suggestionAction: #selector(applyVoiceMuteSuggestion(_:))
+        )
+
+        let voiceStopSection = makeCommandSection(
+            title: "Stop Voice Command (⏹)",
+            field: voiceStopCommandField,
+            placeholder: "e.g. /voice stop",
+            suggestionRows: [
+                [
+                    ("Antigravity: /voice stop", "/voice stop")
+                ]
+            ],
+            suggestionAction: #selector(applyVoiceStopSuggestion(_:))
+        )
+
+        let sectionsStack = NSStackView(views: [playSection, aiSection, liveSection, micSection, voiceMuteSection, voiceStopSection])
         sectionsStack.orientation = .vertical
         sectionsStack.alignment = .leading
         sectionsStack.spacing = 14
@@ -590,7 +629,10 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
 
             playSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
             aiSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
+            liveSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
             micSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
+            voiceMuteSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
+            voiceStopSection.widthAnchor.constraint(equalTo: sectionsStack.widthAnchor),
 
             footerStack.topAnchor.constraint(equalTo: formContainer.bottomAnchor, constant: 14),
             footerStack.trailingAnchor.constraint(equalTo: onboardingCard.trailingAnchor),
@@ -668,7 +710,10 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         if show {
             playCommandField.stringValue = TerminalView.terminalPlayCommand
             aiCommandField.stringValue = TerminalView.terminalShortcutCommand
+            liveCommandField.stringValue = TerminalView.terminalLiveCommand
             micCommandField.stringValue = TerminalView.terminalMicCommand
+            voiceMuteCommandField.stringValue = TerminalView.terminalVoiceMuteCommand
+            voiceStopCommandField.stringValue = TerminalView.terminalVoiceStopCommand
         }
         onboardingCard.isHidden = !show
         welcomeCard.isHidden = show
@@ -690,9 +735,27 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         }
     }
 
+    @objc private func applyLiveSuggestion(_ sender: NSButton) {
+        if let cmd = sender.identifier?.rawValue {
+            liveCommandField.stringValue = cmd
+        }
+    }
+
     @objc private func applyMicSuggestion(_ sender: NSButton) {
         if let cmd = sender.identifier?.rawValue {
             micCommandField.stringValue = cmd
+        }
+    }
+
+    @objc private func applyVoiceMuteSuggestion(_ sender: NSButton) {
+        if let cmd = sender.identifier?.rawValue {
+            voiceMuteCommandField.stringValue = cmd
+        }
+    }
+
+    @objc private func applyVoiceStopSuggestion(_ sender: NSButton) {
+        if let cmd = sender.identifier?.rawValue {
+            voiceStopCommandField.stringValue = cmd
         }
     }
 
@@ -704,7 +767,10 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
     @objc private func saveOnboardingClicked() {
         TerminalView.terminalPlayCommand = playCommandField.stringValue
         TerminalView.terminalShortcutCommand = aiCommandField.stringValue
+        TerminalView.terminalLiveCommand = liveCommandField.stringValue
         TerminalView.terminalMicCommand = micCommandField.stringValue
+        TerminalView.terminalVoiceMuteCommand = voiceMuteCommandField.stringValue
+        TerminalView.terminalVoiceStopCommand = voiceStopCommandField.stringValue
         UserDefaults.standard.set(true, forKey: Self.hasCompletedOnboardingKey)
         showOnboarding(false)
     }
