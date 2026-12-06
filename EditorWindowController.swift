@@ -1153,7 +1153,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             terminalView.ensureStarted(in: dir)
             terminalView.focusTerminal()
         }
-        terminalView.sendInput("/voice dictate\r")
+        terminalView.sendInput("\(TerminalView.terminalMicCommand)\r")
     }
 
     func toggleTerminalDock() {

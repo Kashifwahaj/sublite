@@ -1125,9 +1125,11 @@ final class TerminalView: NSView {
     private let contentHost = NSView()
     private var playBtn: HandCursorButton!
     private var agentBtn: HandCursorButton!
+    private var micBtn: HandCursorButton!
     private var commandEditorPopover: NSPopover?
     private var shortcutObserver: NSObjectProtocol?
     private var playShortcutObserver: NSObjectProtocol?
+    private var micShortcutObserver: NSObjectProtocol?
 
     private static let fontSizeKey = "SubLite.TerminalFontSize"
     private static let defaultFontSize: CGFloat = 12.5
@@ -1136,6 +1138,23 @@ final class TerminalView: NSView {
     private static let terminalShortcutDidChangeNotification = Notification.Name("SubLite.TerminalShortcutCommandDidChange")
     private static let terminalPlayCommandKey = "SubLite.TerminalPlayCommand"
     private static let terminalPlayDidChangeNotification = Notification.Name("SubLite.TerminalPlayCommandDidChange")
+    private static let terminalMicCommandKey = "SubLite.TerminalMicCommand"
+    private static let defaultTerminalMicCommand = "/voice dictate"
+    private static let terminalMicDidChangeNotification = Notification.Name("SubLite.TerminalMicCommandDidChange")
+
+    static var terminalMicCommand: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: terminalMicCommandKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return stored.isEmpty ? defaultTerminalMicCommand : stored
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            UserDefaults.standard.set(trimmed, forKey: terminalMicCommandKey)
+            NotificationCenter.default.post(name: terminalMicDidChangeNotification, object: nil)
+        }
+    }
 
     private var terminalShortcutCommand: String {
         get {
@@ -1228,6 +1247,9 @@ final class TerminalView: NSView {
         if let observer = playShortcutObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = micShortcutObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         for s in sessions { s.stop() }
     }
 
@@ -1265,7 +1287,16 @@ final class TerminalView: NSView {
             self?.refreshAgentShortcutButton()
         }
 
-        let micBtn = makeSymbolButton("mic", action: #selector(micClicked), tooltip: "Voice Dictate (/voice dictate) — ⌘⇧V")
+        micBtn = makeSymbolButton("mic", action: #selector(micClicked), tooltip: "")
+        micBtn.onRightClick = { [weak self] in self?.showMicCommandEditor() }
+        refreshMicShortcutButton()
+        micShortcutObserver = NotificationCenter.default.addObserver(
+            forName: Self.terminalMicDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshMicShortcutButton()
+        }
         let addBtn = makeSymbolButton("plus", action: #selector(addTerminalClicked), tooltip: "New Terminal Tab")
         let splitBtn = makeHeaderButton("Split", action: #selector(splitPaneClicked), tooltip: "New Parallel Terminal Pane")
         let killBtn = makeSymbolButton("trash", action: #selector(killActiveClicked), tooltip: "Kill Terminal")
@@ -1365,6 +1396,11 @@ final class TerminalView: NSView {
         agentBtn.toolTip = "Run \"\(cmd)\" in Terminal (Right-click to change command)"
     }
 
+    private func refreshMicShortcutButton() {
+        let cmd = Self.terminalMicCommand
+        micBtn.toolTip = "Run \"\(cmd)\" in Terminal — ⌘⇧V (Right-click to change command)"
+    }
+
     private func showPlayCommandEditor() {
         showCommandEditor(
             title: "Run Command in New Terminal",
@@ -1384,6 +1420,17 @@ final class TerminalView: NSView {
             anchor: agentBtn
         ) { [weak self] newCommand in
             self?.terminalShortcutCommand = newCommand
+        }
+    }
+
+    private func showMicCommandEditor() {
+        showCommandEditor(
+            title: "Mic Shortcut Command",
+            placeholder: "e.g. /voice dictate",
+            initialCommand: Self.terminalMicCommand,
+            anchor: micBtn
+        ) { newCommand in
+            Self.terminalMicCommand = newCommand
         }
     }
 
@@ -1545,7 +1592,7 @@ final class TerminalView: NSView {
     }
 
     @objc private func micClicked() {
-        sendInput("/voice dictate\r")
+        sendInput("\(Self.terminalMicCommand)\r")
         focusTerminal()
     }
 
