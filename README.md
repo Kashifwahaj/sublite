@@ -24,7 +24,7 @@ SubLite was built around a few core principles:
 ## Features
 
 - **Native AppKit UI** with transparent titlebar vibrancy and the **One Dark Pro** color scheme
-- **Syntax Highlighting** for Swift, JavaScript, TypeScript, HTML/XML/SVG (including embedded `<style>` and `<script>`), CSS/SCSS/LESS, JSON, Java, Markdown, and Plain Text, with manual language switching in the status bar
+- **Syntax Highlighting** for Swift, Rust, Go, JavaScript, TypeScript, HTML/XML/SVG (including embedded `<style>` and `<script>`), CSS/SCSS/LESS, JSON, Java, Markdown, and Plain Text, with manual language switching in the status bar
 - **Global Search (`⇧⌘F`)** across all text files in the open folder (with Match Case toggle, highlighted line previews, and jump-to-line/match)
 - **Quick Open (`⌘P`)** with subsequence fuzzy matching and recent-file prioritization
 - **Explorer Sidebar (`⌘B`)** with dotfile/dotfolder visibility, folder refresh, file icons, drag-and-drop support, header shortcuts, and a right-click context menu (**Open in Finder**, **Open in Terminal**)

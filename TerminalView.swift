@@ -2001,8 +2001,41 @@ final class TerminalView: NSView {
 
     @objc private func killActiveClicked() {
         guard activeSessionIndex >= 0 && activeSessionIndex < sessions.count else { return }
-        sessions[activeSessionIndex].stop()
-        sessions.remove(at: activeSessionIndex)
+        let targetSession = sessions[activeSessionIndex]
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.icon = NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete Terminal")
+        alert.messageText = "Delete \"\(targetSession.title)\"?"
+        alert.informativeText = "This will terminate the running process in this terminal."
+
+        let deleteButton = alert.addButton(withTitle: "Delete")
+        if #available(macOS 11.0, *) {
+            deleteButton.hasDestructiveAction = true
+        }
+        alert.addButton(withTitle: "Cancel")
+
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self = self else { return }
+            guard response == .alertFirstButtonReturn else {
+                self.focusTerminal()
+                return
+            }
+            self.killSession(targetSession)
+        }
+
+        if let window = self.window {
+            alert.beginSheetModal(for: window, completionHandler: handleResponse)
+        } else {
+            handleResponse(alert.runModal())
+        }
+    }
+
+    private func killSession(_ targetSession: TerminalSession) {
+        guard let idx = sessions.firstIndex(where: { $0 === targetSession }) else { return }
+        let wasActive = (idx == activeSessionIndex)
+        targetSession.stop()
+        sessions.remove(at: idx)
         if sessions.isEmpty {
             activeSessionIndex = -1
             for sub in contentHost.subviews { sub.removeFromSuperview() }
@@ -2010,7 +2043,14 @@ final class TerminalView: NSView {
             updateVoiceControlsUI()
             onClose?()
         } else {
-            let nextIdx = min(activeSessionIndex, sessions.count - 1)
+            let nextIdx: Int
+            if wasActive {
+                nextIdx = min(idx, sessions.count - 1)
+            } else if idx < activeSessionIndex {
+                nextIdx = activeSessionIndex - 1
+            } else {
+                nextIdx = activeSessionIndex
+            }
             selectSession(at: nextIdx)
         }
     }

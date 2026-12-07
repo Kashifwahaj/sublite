@@ -493,7 +493,9 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
                     ("swift run", "swift run")
                 ],
                 [
-                    ("javac Main.java && java Main", "javac Main.java && java Main")
+                    ("javac Main.java && java Main", "javac Main.java && java Main"),
+                    ("cargo run", "cargo run"),
+                    ("go run .", "go run .")
                 ]
             ],
             suggestionAction: #selector(applyPlaySuggestion(_:))

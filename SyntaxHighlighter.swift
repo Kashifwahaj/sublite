@@ -28,6 +28,8 @@ enum CodeLanguage: String, CaseIterable {
     case json = "JSON"
     case java = "Java"
     case swift = "Swift"
+    case rust = "Rust"
+    case go = "Go"
     case markdown = "Markdown"
 
     static func detect(from url: URL?) -> CodeLanguage {
@@ -40,6 +42,8 @@ enum CodeLanguage: String, CaseIterable {
         case "json": return .json
         case "java": return .java
         case "swift": return .swift
+        case "rs": return .rust
+        case "go": return .go
         case "md", "markdown", "mdown": return .markdown
         default: return .plainText
         }
@@ -295,9 +299,20 @@ final class SyntaxHighlighter {
         let group: Int
     }
 
+    private struct LiteralCommentRule {
+        let regex: NSRegularExpression
+        let stringGroup: Int
+        let commentGroup: Int
+    }
+
     private static func makeRule(_ pattern: String, _ color: NSColor, options: NSRegularExpression.Options = [], group: Int = 0) -> Rule {
         let regex = try! NSRegularExpression(pattern: pattern, options: options)
         return Rule(regex: regex, color: color, group: group)
+    }
+
+    private static func makeLiteralCommentRule(_ pattern: String, stringGroup: Int, commentGroup: Int) -> LiteralCommentRule {
+        let regex = try! NSRegularExpression(pattern: pattern)
+        return LiteralCommentRule(regex: regex, stringGroup: stringGroup, commentGroup: commentGroup)
     }
 
     private static let hexColorRegex = try! NSRegularExpression(pattern: "#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\\b")
@@ -389,6 +404,40 @@ final class SyntaxHighlighter {
         makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
     ]
 
+    private static let rustRules: [Rule] = [
+        makeRule("\\b[A-Z][A-Za-z0-9_]*\\b", Theme.typeOrTag),
+        makeRule("\\b(?:struct|enum|trait|type|union)\\s+([A-Za-z_][A-Za-z0-9_]*)", Theme.typeOrTag, group: 1),
+        makeRule("\\b(i8|i16|i32|i64|i128|isize|u8|u16|u32|u64|u128|usize|f32|f64|bool|char|str)\\b", Theme.typeOrTag),
+        makeRule("\\bfn\\s+([A-Za-z_][A-Za-z0-9_]*)", Theme.function, group: 1),
+        makeRule("\\b([a-z_][A-Za-z0-9_]*)\\s*(?:::<[^<>\\n]*(?:<[^<>\\n]*>[^<>\\n]*)*>)?\\s*(?=\\()", Theme.function, group: 1),
+        makeRule("\\b[A-Za-z_][A-Za-z0-9_]*!", Theme.function),
+        makeRule("\\b(abstract|as|async|await|become|box|break|const|continue|crate|do|dyn|else|enum|extern|false|final|fn|for|gen|if|impl|in|let|loop|macro|macro_rules|match|mod|move|mut|override|priv|pub|ref|return|self|Self|static|struct|super|trait|true|try|type|typeof|union|unsafe|unsized|use|virtual|where|while|yield)\\b", Theme.keyword),
+        makeRule("#!?\\[[A-Za-z_][A-Za-z0-9_:]*", Theme.attribute),
+        makeRule("'[A-Za-z_][A-Za-z0-9_]*\\b(?!')", Theme.attribute),
+        makeRule("\\b(?:0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)(?:[iu](?:8|16|32|64|128|size)|f(?:32|64))?\\b", Theme.number)
+    ]
+
+    private static let rustLiteralCommentRule = makeLiteralCommentRule(
+        "(\\b[bc]?r\"[^\"]*\"|\\b[bc]?r(#++)\"[\\s\\S]*?\"\\2|(?:\\b[bc])?\"(?:\\\\.|[^\"\\\\])*\"|(?:\\bb)?'(?:\\\\(?:x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F_]+\\}|.)|[^'\\\\\\n])')|(//.*|/\\*[\\s\\S]*?\\*/)",
+        stringGroup: 1,
+        commentGroup: 3
+    )
+
+    private static let goRules: [Rule] = [
+        makeRule("\\b[A-Z][A-Za-z0-9_]*\\b", Theme.typeOrTag),
+        makeRule("\\btype\\s+([A-Za-z_][A-Za-z0-9_]*)", Theme.typeOrTag, group: 1),
+        makeRule("\\b(any|bool|byte|comparable|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr)\\b", Theme.typeOrTag),
+        makeRule("\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:\\[[^\\[\\]\\n;{}\"]+\\])?\\s*(?=\\()", Theme.function, group: 1),
+        makeRule("\\b(break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var|true|false|nil|iota)\\b", Theme.keyword),
+        makeRule("\\b(?:0[xX][0-9a-fA-F_]+(?:\\.[0-9a-fA-F_]+)?(?:[pP][+-]?[0-9_]+)?|0[oO][0-7_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)i?\\b", Theme.number)
+    ]
+
+    private static let goLiteralCommentRule = makeLiteralCommentRule(
+        "(`[^`]*`|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{3}|.)|[^'\\\\\\n])')|(//.*|/\\*[\\s\\S]*?\\*/)",
+        stringGroup: 1,
+        commentGroup: 2
+    )
+
     private static let markdownRules: [Rule] = [
         makeRule("^#{1,6}\\s+.*$", Theme.function, options: [.anchorsMatchLines]),
         makeRule("^>\\s+.*$", Theme.comment, options: [.anchorsMatchLines]),
@@ -431,19 +480,25 @@ final class SyntaxHighlighter {
         textStorage.setAttributes(cachedBaseAttrs, range: range)
 
         let rules: [Rule]
+        let literalCommentRule: LiteralCommentRule?
         switch language {
-        case .javascript: rules = jsRules
-        case .typescript: rules = tsRules
-        case .html: rules = htmlRules
-        case .css: rules = cssRules
-        case .json: rules = jsonRules
-        case .java: rules = javaRules
-        case .swift: rules = swiftRules
-        case .markdown: rules = markdownRules
-        case .plainText: rules = []
+        case .javascript: rules = jsRules; literalCommentRule = nil
+        case .typescript: rules = tsRules; literalCommentRule = nil
+        case .html: rules = htmlRules; literalCommentRule = nil
+        case .css: rules = cssRules; literalCommentRule = nil
+        case .json: rules = jsonRules; literalCommentRule = nil
+        case .java: rules = javaRules; literalCommentRule = nil
+        case .swift: rules = swiftRules; literalCommentRule = nil
+        case .rust: rules = rustRules; literalCommentRule = rustLiteralCommentRule
+        case .go: rules = goRules; literalCommentRule = goLiteralCommentRule
+        case .markdown: rules = markdownRules; literalCommentRule = nil
+        case .plainText: rules = []; literalCommentRule = nil
         }
 
         applyRules(rules, to: textStorage, string: string, range: range)
+        if let literalCommentRule = literalCommentRule {
+            applyLiteralsAndComments(literalCommentRule, to: textStorage, string: string, range: range)
+        }
 
         // Highlight embedded <script> (JS) and <style> (CSS) blocks inside HTML
         if language == .html {
@@ -490,6 +545,25 @@ final class SyntaxHighlighter {
                 let matchRange = match.range(at: rule.group)
                 if matchRange.location != NSNotFound {
                     textStorage.addAttribute(.foregroundColor, value: rule.color, range: matchRange)
+                }
+            }
+        }
+    }
+
+    private static func applyLiteralsAndComments(_ rule: LiteralCommentRule, to textStorage: NSTextStorage, string: String, range: NSRange) {
+        rule.regex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
+            guard let match = match else { return }
+            if match.numberOfRanges > rule.stringGroup {
+                let stringRange = match.range(at: rule.stringGroup)
+                if stringRange.location != NSNotFound {
+                    textStorage.addAttribute(.foregroundColor, value: Theme.string, range: stringRange)
+                    return
+                }
+            }
+            if match.numberOfRanges > rule.commentGroup {
+                let commentRange = match.range(at: rule.commentGroup)
+                if commentRange.location != NSNotFound {
+                    textStorage.addAttribute(.foregroundColor, value: Theme.comment, range: commentRange)
                 }
             }
         }
