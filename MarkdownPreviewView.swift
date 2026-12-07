@@ -1,8 +1,11 @@
 import AppKit
 import WebKit
 
-final class MarkdownPreviewView: NSView {
+final class MarkdownPreviewView: NSView, WKNavigationDelegate {
     private let webView: WKWebView
+    private var isPageLoaded = false
+    private var lastBaseURL: URL?
+    private var pendingBodyHTML: String?
 
     override init(frame frameRect: NSRect) {
         let config = WKWebViewConfiguration()
@@ -12,7 +15,11 @@ final class MarkdownPreviewView: NSView {
         layer?.backgroundColor = Theme.background.cgColor
 
         webView.translatesAutoresizingMaskIntoConstraints = false
+        webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
+        if #available(macOS 12.0, *) {
+            webView.underPageBackgroundColor = Theme.background
+        }
         addSubview(webView)
 
         NSLayoutConstraint.activate([
@@ -27,8 +34,16 @@ final class MarkdownPreviewView: NSView {
         fatalError("init(coder:) not supported")
     }
 
-    func update(markdown: String, baseURL: URL? = nil) {
+    func update(markdown: String, baseURL: URL? = nil, resetScroll: Bool = false) {
         let bodyHTML = Self.markdownToHTML(markdown)
+        if !resetScroll && isPageLoaded && lastBaseURL == baseURL {
+            applyBodyHTML(bodyHTML)
+            return
+        }
+
+        isPageLoaded = false
+        lastBaseURL = baseURL
+        pendingBodyHTML = nil
         let html = """
         <!DOCTYPE html>
         <html>
@@ -36,16 +51,27 @@ final class MarkdownPreviewView: NSView {
         <meta charset="utf-8">
         <style>
             :root { color-scheme: dark; }
+            html {
+                height: 100%;
+                background-color: #282C34;
+                margin: 0;
+                padding: 0;
+            }
             body {
+                min-height: 100%;
+                box-sizing: border-box;
                 background-color: #282C34;
                 color: #ABB2BF;
                 font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
                 font-size: 14px;
                 line-height: 1.65;
-                padding: 20px 28px;
+                padding: 14px 26px 28px 26px;
                 margin: 0;
                 word-wrap: break-word;
             }
+            body > :first-child { margin-top: 0; }
+            body > :last-child { margin-bottom: 0; }
+            ::selection { background: rgba(62, 68, 81, 0.85); }
             h1, h2, h3, h4, h5, h6 {
                 color: #E5C07B;
                 margin-top: 1.3em;
@@ -56,11 +82,15 @@ final class MarkdownPreviewView: NSView {
             h1 { font-size: 1.85em; border-bottom: 1px solid #3E4451; padding-bottom: 0.3em; }
             h2 { font-size: 1.45em; border-bottom: 1px solid #3E4451; padding-bottom: 0.25em; }
             h3 { font-size: 1.2em; }
+            h4 { font-size: 1.05em; }
+            p { margin: 0.65em 0; }
+            strong { color: #D7DAE0; font-weight: 600; }
+            del { color: #7F848E; }
             a { color: #61AFEF; text-decoration: none; }
             a:hover { text-decoration: underline; }
             code {
                 font-family: "SF Mono", Menlo, monospace;
-                font-size: 0.9em;
+                font-size: 0.88em;
                 background-color: #21252B;
                 color: #98C379;
                 padding: 2px 5px;
@@ -72,21 +102,52 @@ final class MarkdownPreviewView: NSView {
                 border-radius: 6px;
                 padding: 12px 14px;
                 overflow-x: auto;
+                margin: 0.9em 0;
+                line-height: 1.5;
             }
             pre code {
                 background: none;
                 padding: 0;
                 color: #ABB2BF;
+                font-size: 0.88em;
             }
             blockquote {
-                margin: 0.8em 0;
-                padding: 4px 14px;
+                margin: 0.9em 0;
+                padding: 8px 14px;
                 border-left: 3px solid #61AFEF;
-                color: #7F848E;
-                background-color: rgba(33, 37, 43, 0.5);
+                border-radius: 0 6px 6px 0;
+                color: #9DA5B4;
+                background-color: rgba(33, 37, 43, 0.6);
             }
-            ul, ol { padding-left: 1.6em; }
+            blockquote p { margin: 0.25em 0; }
+            blockquote p:first-child { margin-top: 0; }
+            blockquote p:last-child { margin-bottom: 0; }
+            ul, ol { padding-left: 1.6em; margin: 0.65em 0; }
+            ul.task-list { list-style: none; padding-left: 0.2em; }
             li { margin: 0.25em 0; }
+            li.task-item input[type="checkbox"] {
+                margin-right: 7px;
+                accent-color: #61AFEF;
+                vertical-align: middle;
+            }
+            table {
+                border-collapse: collapse;
+                width: 100%;
+                margin: 1em 0;
+                font-size: 0.94em;
+            }
+            th, td {
+                border: 1px solid #3E4451;
+                padding: 7px 12px;
+            }
+            th {
+                background-color: #21252B;
+                color: #E5C07B;
+                font-weight: 600;
+            }
+            tr:nth-child(even) td {
+                background-color: rgba(33, 37, 43, 0.35);
+            }
             hr {
                 border: none;
                 border-top: 1px solid #3E4451;
@@ -99,6 +160,36 @@ final class MarkdownPreviewView: NSView {
         </html>
         """
         webView.loadHTMLString(html, baseURL: baseURL)
+    }
+
+    private func applyBodyHTML(_ bodyHTML: String) {
+        guard isPageLoaded else {
+            pendingBodyHTML = bodyHTML
+            return
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: [bodyHTML]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("if (document.body) { document.body.innerHTML = \(json)[0]; }", completionHandler: nil)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isPageLoaded = true
+        if let pending = pendingBodyHTML {
+            pendingBodyHTML = nil
+            applyBodyHTML(pending)
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.navigationType == .linkActivated,
+           let url = navigationAction.request.url,
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
     }
 
     private static func escapeHTML(_ text: String) -> String {
@@ -127,6 +218,12 @@ final class MarkdownPreviewView: NSView {
             with: "<a href=\"$2\">$1</a>",
             options: .regularExpression
         )
+        // Strikethrough
+        result = result.replacingOccurrences(
+            of: "~~([^~]+)~~",
+            with: "<del>$1</del>",
+            options: .regularExpression
+        )
         // Bold
         result = result.replacingOccurrences(
             of: "\\*\\*([^*]+)\\*\\*|__([^_]+)__",
@@ -142,23 +239,62 @@ final class MarkdownPreviewView: NSView {
         return result
     }
 
+    private static func splitTableRow(_ line: String) -> [String]? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.contains("|") else { return nil }
+        var inner = trimmed
+        if inner.hasPrefix("|") { inner.removeFirst() }
+        if inner.hasSuffix("|") { inner.removeLast() }
+        let cells = inner.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        return cells.isEmpty ? nil : cells
+    }
+
+    private static func parseTableAlignments(_ separatorLine: String) -> [String]? {
+        guard let cells = splitTableRow(separatorLine), !cells.isEmpty else { return nil }
+        var alignments: [String] = []
+        for cell in cells {
+            guard cell.range(of: "^:?-{3,}:?$", options: .regularExpression) != nil else { return nil }
+            if cell.hasPrefix(":") && cell.hasSuffix(":") {
+                alignments.append("center")
+            } else if cell.hasSuffix(":") {
+                alignments.append("right")
+            } else {
+                alignments.append("left")
+            }
+        }
+        return alignments
+    }
+
     static func markdownToHTML(_ markdown: String) -> String {
         let lines = markdown.components(separatedBy: .newlines)
         var html: [String] = []
         var inCodeBlock = false
         var codeLines: [String] = []
         var inUL = false
+        var inTaskList = false
         var inOL = false
+        var blockquoteLines: [String] = []
 
         func closeLists() {
-            if inUL { html.append("</ul>"); inUL = false }
+            if inUL { html.append("</ul>"); inUL = false; inTaskList = false }
             if inOL { html.append("</ol>"); inOL = false }
         }
 
-        for line in lines {
+        func flushBlockquote() {
+            guard !blockquoteLines.isEmpty else { return }
+            let paragraphs = blockquoteLines.map { "<p>\(formatInline($0))</p>" }.joined()
+            html.append("<blockquote>\(paragraphs)</blockquote>")
+            blockquoteLines.removeAll()
+        }
+
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+
             if trimmed.hasPrefix("```") {
                 closeLists()
+                flushBlockquote()
                 if inCodeBlock {
                     html.append("<pre><code>\(escapeHTML(codeLines.joined(separator: "\n")))</code></pre>")
                     codeLines.removeAll()
@@ -166,21 +302,62 @@ final class MarkdownPreviewView: NSView {
                 } else {
                     inCodeBlock = true
                 }
+                index += 1
                 continue
             }
             if inCodeBlock {
                 codeLines.append(line)
+                index += 1
                 continue
             }
 
             if trimmed.isEmpty {
                 closeLists()
+                flushBlockquote()
+                index += 1
+                continue
+            }
+
+            if trimmed.hasPrefix("> ") || trimmed == ">" {
+                closeLists()
+                let content = trimmed.count > 2 ? String(trimmed.dropFirst(2)) : ""
+                blockquoteLines.append(content)
+                index += 1
+                continue
+            }
+            flushBlockquote()
+
+            if index + 1 < lines.count,
+               let headerCells = splitTableRow(trimmed),
+               let alignments = parseTableAlignments(lines[index + 1]),
+               headerCells.count == alignments.count {
+                closeLists()
+                var tableHTML = ["<table><thead><tr>"]
+                for (colIdx, header) in headerCells.enumerated() {
+                    tableHTML.append("<th style=\"text-align:\(alignments[colIdx])\">\(formatInline(header))</th>")
+                }
+                tableHTML.append("</tr></thead><tbody>")
+                index += 2
+                while index < lines.count {
+                    let rowTrimmed = lines[index].trimmingCharacters(in: .whitespaces)
+                    guard !rowTrimmed.isEmpty, let rowCells = splitTableRow(rowTrimmed) else { break }
+                    tableHTML.append("<tr>")
+                    for colIdx in 0..<alignments.count {
+                        let cellText = colIdx < rowCells.count ? rowCells[colIdx] : ""
+                        tableHTML.append("<td style=\"text-align:\(alignments[colIdx])\">\(formatInline(cellText))</td>")
+                    }
+                    tableHTML.append("</tr>")
+                    index += 1
+                }
+                tableHTML.append("</tbody></table>")
+                html.append(tableHTML.joined())
                 continue
             }
 
             if trimmed == "---" || trimmed == "***" || trimmed == "___" {
                 closeLists()
                 html.append("<hr>")
+                index += 1
                 continue
             }
 
@@ -189,39 +366,48 @@ final class MarkdownPreviewView: NSView {
                 let level = trimmed[headingRange].prefix { $0 == "#" }.count
                 let content = String(trimmed[headingRange.upperBound...])
                 html.append("<h\(level)>\(formatInline(content))</h\(level)>")
-                continue
-            }
-
-            if trimmed.hasPrefix("> ") || trimmed == ">" {
-                closeLists()
-                let content = trimmed.count > 2 ? String(trimmed.dropFirst(2)) : ""
-                html.append("<blockquote>\(formatInline(content))</blockquote>")
+                index += 1
                 continue
             }
 
             if let ulRange = trimmed.range(of: "^[-*+]\\s+", options: .regularExpression) {
                 if inOL { html.append("</ol>"); inOL = false }
-                if !inUL { html.append("<ul>"); inUL = true }
                 let content = String(trimmed[ulRange.upperBound...])
-                html.append("<li>\(formatInline(content))</li>")
+                let isUnchecked = content.hasPrefix("[ ] ")
+                let isChecked = content.hasPrefix("[x] ") || content.hasPrefix("[X] ")
+                if isUnchecked || isChecked {
+                    if inUL && !inTaskList { html.append("</ul>"); inUL = false }
+                    if !inUL { html.append("<ul class=\"task-list\">"); inUL = true; inTaskList = true }
+                    let label = String(content.dropFirst(4))
+                    let checkedAttr = isChecked ? " checked" : ""
+                    html.append("<li class=\"task-item\"><input type=\"checkbox\" disabled\(checkedAttr)>\(formatInline(label))</li>")
+                } else {
+                    if inUL && inTaskList { html.append("</ul>"); inUL = false; inTaskList = false }
+                    if !inUL { html.append("<ul>"); inUL = true; inTaskList = false }
+                    html.append("<li>\(formatInline(content))</li>")
+                }
+                index += 1
                 continue
             }
 
             if let olRange = trimmed.range(of: "^\\d+\\.\\s+", options: .regularExpression) {
-                if inUL { html.append("</ul>"); inUL = false }
+                if inUL { html.append("</ul>"); inUL = false; inTaskList = false }
                 if !inOL { html.append("<ol>"); inOL = true }
                 let content = String(trimmed[olRange.upperBound...])
                 html.append("<li>\(formatInline(content))</li>")
+                index += 1
                 continue
             }
 
             closeLists()
             html.append("<p>\(formatInline(trimmed))</p>")
+            index += 1
         }
 
         if inCodeBlock {
             html.append("<pre><code>\(escapeHTML(codeLines.joined(separator: "\n")))</code></pre>")
         }
+        flushBlockquote()
         closeLists()
         return html.joined(separator: "\n")
     }

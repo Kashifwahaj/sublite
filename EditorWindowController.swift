@@ -89,6 +89,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     // Bottom status bar controls
     private let statusBar = NSView()
     private var statusBarHeightConstraint: NSLayoutConstraint!
+    private var pathLabelTrailingToPreviewConstraint: NSLayoutConstraint!
+    private var pathLabelTrailingToSidebarConstraint: NSLayoutConstraint!
     private let hideBottomBarBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Hide Bottom Bar")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)) ?? NSImage(),
@@ -153,6 +155,16 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         return currentFileURL != nil || !textView.string.isEmpty
     }
 
+    private var hasMarkdownFileOpen: Bool {
+        guard recentProjectsView.isHidden, let url = currentFileURL else { return false }
+        let ext = url.pathExtension.lowercased()
+        return ext == "md" || ext == "markdown" || ext == "mdown"
+    }
+
+    private var canShowMarkdownPreview: Bool {
+        return hasMarkdownFileOpen && !editorPreviewSplitView.isHidden
+    }
+
     private static let editorFontSizeKey = "SubLite.EditorFontSize"
     private static let defaultEditorFontSize: CGFloat = 13
 
@@ -169,6 +181,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     private var highlightWorkItem: DispatchWorkItem?
+    private var previewUpdateWorkItem: DispatchWorkItem?
     private var searchMatches: [NSRange] = []
     private var currentMatchIndex = -1
     private var findBarHeightConstraint: NSLayoutConstraint!
@@ -339,6 +352,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         // Editor + Markdown Preview split
         markdownPreviewView.isHidden = true
+        editorPreviewSplitView.wantsLayer = true
+        editorPreviewSplitView.layer?.backgroundColor = Theme.background.cgColor
         editorPreviewSplitView.isVertical = true
         editorPreviewSplitView.dividerStyle = .thin
         editorPreviewSplitView.delegate = self
@@ -433,10 +448,13 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         hideBottomBarBtn.translatesAutoresizingMaskIntoConstraints = false
         statusBar.addSubview(hideBottomBarBtn)
 
+        pathLabelTrailingToPreviewConstraint = pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: previewBtn.leadingAnchor, constant: -12)
+        pathLabelTrailingToSidebarConstraint = pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: sidebarSideBtn.leadingAnchor, constant: -12)
+
         NSLayoutConstraint.activate([
             pathLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
             pathLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: previewBtn.leadingAnchor, constant: -12),
+            pathLabelTrailingToSidebarConstraint,
 
             hideBottomBarBtn.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -8),
             hideBottomBarBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
@@ -593,6 +611,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         applyBottomBarVisibility()
         splitView.adjustSubviews()
         redistributeRightSplit()
+        updateChrome()
         setupOverlayEventMonitor()
     }
 
@@ -924,6 +943,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             }
             textView.needsDisplay = true
             updateChrome()
+            if hasMarkdownFileOpen && !markdownPreviewView.isHidden {
+                updateMarkdownPreview(resetScroll: true)
+            }
             window?.makeFirstResponder(textView)
         } catch {
             let alert = NSAlert(error: error)
@@ -967,9 +989,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             isDirty = false
             textView.string = ""
             lineNumberView.invalidateLineCache()
-            if !markdownPreviewView.isHidden {
-                updateMarkdownPreview()
-            }
             if !findBar.isHidden {
                 hideFindBar()
             }
@@ -1070,26 +1089,67 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     func toggleMarkdownPreview() {
-        markdownPreviewView.isHidden.toggle()
-        previewBtn.contentTintColor = markdownPreviewView.isHidden
-            ? NSColor(white: 0.78, alpha: 1.0)
-            : NSColor(hex: 0x61AFEF)
-        if !markdownPreviewView.isHidden {
-            updateMarkdownPreview()
-            editorPreviewSplitView.adjustSubviews()
+        if markdownPreviewView.isHidden {
+            guard canShowMarkdownPreview else { return }
+            markdownPreviewView.isHidden = false
+            refreshEditorPreviewSplitLayout()
             let total = editorPreviewSplitView.bounds.width
             if total > 0 {
                 editorPreviewSplitView.setPosition(floor(total * 0.5), ofDividerAt: 0)
             }
+            editorPreviewSplitView.layoutSubtreeIfNeeded()
+            updateMarkdownPreview(resetScroll: true)
+        } else {
+            closeMarkdownPreview()
+        }
+        updatePreviewButtonAppearance()
+    }
+
+    private func closeMarkdownPreview() {
+        previewUpdateWorkItem?.cancel()
+        guard !markdownPreviewView.isHidden else { return }
+        markdownPreviewView.isHidden = true
+        refreshEditorPreviewSplitLayout()
+        if isWordWrapEnabled, let tc = textView.textContainer {
+            textView.layoutManager?.ensureLayout(for: tc)
+        }
+        lineNumberView.refresh()
+    }
+
+    private func refreshEditorPreviewSplitLayout() {
+        editorPreviewSplitView.adjustSubviews()
+        editorPreviewSplitView.needsLayout = true
+        editorPreviewSplitView.layoutSubtreeIfNeeded()
+        editorPreviewSplitView.needsDisplay = true
+        if !markdownPreviewView.isHidden {
+            markdownPreviewView.needsLayout = true
+            markdownPreviewView.layoutSubtreeIfNeeded()
         }
     }
 
-    private func updateMarkdownPreview() {
-        guard !markdownPreviewView.isHidden else { return }
+    private func updatePreviewButtonAppearance() {
+        previewBtn.contentTintColor = markdownPreviewView.isHidden
+            ? NSColor(white: 0.78, alpha: 1.0)
+            : NSColor(hex: 0x61AFEF)
+    }
+
+    private func updateMarkdownPreview(resetScroll: Bool = false) {
+        guard !markdownPreviewView.isHidden, hasMarkdownFileOpen else { return }
         markdownPreviewView.update(
             markdown: textView.string,
-            baseURL: currentFileURL?.deletingLastPathComponent()
+            baseURL: currentFileURL?.deletingLastPathComponent(),
+            resetScroll: resetScroll
         )
+    }
+
+    private func scheduleMarkdownPreviewUpdate() {
+        guard !markdownPreviewView.isHidden, hasMarkdownFileOpen else { return }
+        previewUpdateWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.updateMarkdownPreview(resetScroll: false)
+        }
+        previewUpdateWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
     }
 
     @objc private func editorButtonClicked() {
@@ -1113,6 +1173,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             }
             window?.makeFirstResponder(textView)
         }
+        updateChrome()
     }
 
     @objc private func terminalButtonClicked() {
@@ -1132,6 +1193,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
             terminalView.ensureStarted(in: dir)
             terminalView.focusTerminal()
+            updateChrome()
             return
         }
         terminalView.isHidden.toggle()
@@ -1149,6 +1211,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
                 editorPreviewSplitView.isHidden = false
             }
             refreshRightSplitLayout()
+            updateChrome()
             window?.makeFirstResponder(textView)
         }
     }
@@ -1266,6 +1329,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         rightSplitView.needsLayout = true
         rightSplitView.layoutSubtreeIfNeeded()
         rightSplitView.needsDisplay = true
+        refreshEditorPreviewSplitLayout()
     }
 
     private func positionTerminalHalf() {
@@ -1406,9 +1470,22 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     // MARK: - NSSplitViewDelegate
+    func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {
+        if splitView === self.editorPreviewSplitView {
+            return markdownPreviewView.isHidden
+        }
+        if splitView === self.splitView {
+            return fileTree.containerView.isHidden
+        }
+        return splitView.arrangedSubviews.filter { !$0.isHidden }.count <= 1
+    }
+
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         if splitView === self.splitView {
             return isSidebarOnRight ? 240 : 140
+        }
+        if splitView === self.editorPreviewSplitView {
+            return min(200, max(120, floor(splitView.bounds.width * 0.35)))
         }
         return rightSplitView.isVertical ? 200 : 100
     }
@@ -1418,6 +1495,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             return isSidebarOnRight
                 ? max(240, splitView.bounds.width - 140)
                 : max(160, splitView.bounds.width - 240)
+        }
+        if splitView === self.editorPreviewSplitView {
+            let total = splitView.bounds.width
+            let minPane = min(200, max(120, floor(total * 0.35)))
+            return max(minPane, total - minPane)
         }
         let total = rightSplitView.isVertical ? rightSplitView.bounds.width : rightSplitView.bounds.height
         let minSecond: CGFloat = rightSplitView.isVertical ? 200 : 100
@@ -1518,6 +1600,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         isDirty = true
         updateChrome()
         scheduleHighlighting()
+        scheduleMarkdownPreviewUpdate()
         scheduleAutoSave()
         if !findBar.isHidden {
             performSearch(query: findBar.findField.stringValue, caseSensitive: findBar.isCaseSensitive)
@@ -1579,6 +1662,16 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let ext = currentFileURL?.pathExtension.lowercased()
         let isHTMLFile = (ext == "html" || ext == "htm")
         openInBrowserBtn.isHidden = !(isHTMLFile && currentFileURL != nil)
+
+        if !hasMarkdownFileOpen && !markdownPreviewView.isHidden {
+            closeMarkdownPreview()
+        }
+        let showPreviewBtn = canShowMarkdownPreview
+        previewBtn.isHidden = !showPreviewBtn
+        pathLabelTrailingToPreviewConstraint.isActive = showPreviewBtn
+        pathLabelTrailingToSidebarConstraint.isActive = !showPreviewBtn
+        updatePreviewButtonAppearance()
+
         updateTopOpenButtons()
         updateCursorPosition()
     }
