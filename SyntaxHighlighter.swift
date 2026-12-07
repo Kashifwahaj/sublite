@@ -318,14 +318,17 @@ final class SyntaxHighlighter {
     private static let hexColorRegex = try! NSRegularExpression(pattern: "#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\\b")
 
     private static let jsRules: [Rule] = [
-        makeRule("\\b(const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|default|try|catch|finally|throw|new|class|extends|super|import|export|from|as|async|await|typeof|instanceof|in|of|this|null|undefined|true|false|delete|void|yield|debugger|with|static|get|set)\\b", Theme.keyword),
-        makeRule("\\b(console|window|document|Array|Object|String|Number|Boolean|Promise|Map|Set|JSON|Math|Date|Error|RegExp|fetch|setTimeout|setInterval)\\b", Theme.typeOrTag),
         makeRule("\\b([A-Za-z_$][A-Za-z0-9_$]*)\\s*(?=\\()", Theme.function, group: 1),
-        makeRule("\\b\\d+(\\.\\d+)?\\b", Theme.number),
-        makeRule("`(?:\\\\.|[^`\\\\])*`|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
-        makeRule("//.*", Theme.comment),
-        makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
+        makeRule("\\b(console|window|document|Array|Object|String|Number|Boolean|Promise|Map|Set|JSON|Math|Date|Error|RegExp|fetch|setTimeout|setInterval)\\b", Theme.typeOrTag),
+        makeRule("\\b(const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|default|try|catch|finally|throw|new|class|extends|super|import|export|from|as|async|await|typeof|instanceof|in|of|this|null|undefined|true|false|delete|void|yield|debugger|with|static|get|set)\\b", Theme.keyword),
+        makeRule("\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)n?\\b", Theme.number)
     ]
+
+    private static let jsLiteralCommentRule = makeLiteralCommentRule(
+        "(`(?:\\\\.|[^`\\\\])*`|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')|(//.*|/\\*[\\s\\S]*?\\*/)",
+        stringGroup: 1,
+        commentGroup: 2
+    )
 
     private static let tsRules: [Rule] = [
         // PascalCase types, interfaces, classes, enums, and React components
@@ -348,32 +351,23 @@ final class SyntaxHighlighter {
         makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
     ]
 
-    private static let htmlRules: [Rule] = [
-        makeRule("</?([A-Za-z][A-Za-z0-9-]*)", Theme.keyword, group: 1),
-        makeRule("\\s([A-Za-z-:]+)(?=\\s*=)", Theme.attribute, group: 1),
-        makeRule("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
-        makeRule("&[A-Za-z0-9#]+;", Theme.number),
-        makeRule("<!DOCTYPE[^>]*>", Theme.typeOrTag, options: .caseInsensitive),
-        makeRule("<!--[\\s\\S]*?-->", Theme.comment)
-    ]
-
-    private static let scriptBlockRegex = try! NSRegularExpression(
-        pattern: "<script\\b[^>]*>([\\s\\S]*?)</script>",
-        options: .caseInsensitive
-    )
-    private static let styleBlockRegex = try! NSRegularExpression(
-        pattern: "<style\\b[^>]*>([\\s\\S]*?)</style>",
-        options: .caseInsensitive
-    )
+    private static let htmlEntityRegex = try! NSRegularExpression(pattern: "&[A-Za-z0-9#]+;")
 
     private static let cssRules: [Rule] = [
-        makeRule("@[A-Za-z-]+", Theme.keyword),
-        makeRule("([.#]?[A-Za-z_-][A-Za-z0-9_-]*)\\s*(?=\\{|,)", Theme.function, group: 1),
-        makeRule("([A-Za-z-]+)\\s*(?=:)", Theme.typeOrTag, group: 1),
-        makeRule("\\b\\d+(\\.\\d+)?(px|em|rem|%|vh|vw|s|ms|deg|fr)?\\b", Theme.number),
-        makeRule("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
-        makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
+        makeRule("@[A-Za-z-]+|!important\\b", Theme.keyword),
+        makeRule("([A-Za-z-]+)\\s*(?=\\()", Theme.function, group: 1),
+        makeRule("(?<![0-9])\\.[A-Za-z_-][A-Za-z0-9_-]*", Theme.function),
+        makeRule("(#[A-Za-z_-][A-Za-z0-9_-]*|[A-Za-z_-][A-Za-z0-9_-]*)\\s*(?=\\{)", Theme.function, group: 1),
+        makeRule("(?<![A-Za-z0-9_])::?[A-Za-z-]+", Theme.function),
+        makeRule("(?:^|[{;(])\\s*([A-Za-z-][A-Za-z0-9_-]*)\\s*(?=:(?!:|//))", Theme.typeOrTag, options: [.anchorsMatchLines], group: 1),
+        makeRule("(?<![A-Za-z0-9_#-])(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:%|px|em|rem|vh|vw|vmin|vmax|ch|ex|s|ms|deg|rad|turn|fr)?(?![A-Za-z0-9_-])", Theme.number)
     ]
+
+    private static let cssLiteralCommentRule = makeLiteralCommentRule(
+        "(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')|(/\\*[\\s\\S]*?\\*/)",
+        stringGroup: 1,
+        commentGroup: 2
+    )
 
     private static let jsonRules: [Rule] = [
         makeRule("\"(?:\\\\.|[^\"\\\\])*\"\\s*(?=:)", Theme.typeOrTag),
@@ -482,10 +476,10 @@ final class SyntaxHighlighter {
         let rules: [Rule]
         let literalCommentRule: LiteralCommentRule?
         switch language {
-        case .javascript: rules = jsRules; literalCommentRule = nil
+        case .javascript: rules = jsRules; literalCommentRule = jsLiteralCommentRule
         case .typescript: rules = tsRules; literalCommentRule = nil
-        case .html: rules = htmlRules; literalCommentRule = nil
-        case .css: rules = cssRules; literalCommentRule = nil
+        case .html: rules = []; literalCommentRule = nil
+        case .css: rules = cssRules; literalCommentRule = cssLiteralCommentRule
         case .json: rules = jsonRules; literalCommentRule = nil
         case .java: rules = javaRules; literalCommentRule = nil
         case .swift: rules = swiftRules; literalCommentRule = nil
@@ -495,28 +489,12 @@ final class SyntaxHighlighter {
         case .plainText: rules = []; literalCommentRule = nil
         }
 
-        applyRules(rules, to: textStorage, string: string, range: range)
-        if let literalCommentRule = literalCommentRule {
-            applyLiteralsAndComments(literalCommentRule, to: textStorage, string: string, range: range)
-        }
-
-        // Highlight embedded <script> (JS) and <style> (CSS) blocks inside HTML
         if language == .html {
-            scriptBlockRegex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
-                guard let match = match, match.numberOfRanges > 1 else { return }
-                let innerRange = match.range(at: 1)
-                if innerRange.location != NSNotFound && innerRange.length > 0 {
-                    textStorage.addAttribute(.foregroundColor, value: Theme.text, range: innerRange)
-                    applyRules(jsRules, to: textStorage, string: string, range: innerRange)
-                }
-            }
-            styleBlockRegex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
-                guard let match = match, match.numberOfRanges > 1 else { return }
-                let innerRange = match.range(at: 1)
-                if innerRange.location != NSNotFound && innerRange.length > 0 {
-                    textStorage.addAttribute(.foregroundColor, value: Theme.text, range: innerRange)
-                    applyRules(cssRules, to: textStorage, string: string, range: innerRange)
-                }
+            highlightHTML(to: textStorage, string: string, range: range)
+        } else {
+            applyRules(rules, to: textStorage, string: string, range: range)
+            if let literalCommentRule = literalCommentRule {
+                applyLiteralsAndComments(literalCommentRule, to: textStorage, string: string, range: range)
             }
         }
 
@@ -538,34 +516,240 @@ final class SyntaxHighlighter {
         textStorage.endEditing()
     }
 
-    private static func applyRules(_ rules: [Rule], to textStorage: NSTextStorage, string: String, range: NSRange) {
+    private static func applyRules(_ rules: [Rule], to textStorage: NSTextStorage, string: String, range: NSRange, clipRange: NSRange? = nil) {
         for rule in rules {
             rule.regex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
                 guard let match = match, match.numberOfRanges > rule.group else { return }
                 let matchRange = match.range(at: rule.group)
-                if matchRange.location != NSNotFound {
-                    textStorage.addAttribute(.foregroundColor, value: rule.color, range: matchRange)
+                guard matchRange.location != NSNotFound else { return }
+                let target = clipRange.map { NSIntersectionRange(matchRange, $0) } ?? matchRange
+                if target.length > 0 {
+                    textStorage.addAttribute(.foregroundColor, value: rule.color, range: target)
                 }
             }
         }
     }
 
-    private static func applyLiteralsAndComments(_ rule: LiteralCommentRule, to textStorage: NSTextStorage, string: String, range: NSRange) {
+    private static func applyLiteralsAndComments(_ rule: LiteralCommentRule, to textStorage: NSTextStorage, string: String, range: NSRange, clipRange: NSRange? = nil) {
         rule.regex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
             guard let match = match else { return }
             if match.numberOfRanges > rule.stringGroup {
                 let stringRange = match.range(at: rule.stringGroup)
                 if stringRange.location != NSNotFound {
-                    textStorage.addAttribute(.foregroundColor, value: Theme.string, range: stringRange)
+                    let target = clipRange.map { NSIntersectionRange(stringRange, $0) } ?? stringRange
+                    if target.length > 0 {
+                        textStorage.addAttribute(.foregroundColor, value: Theme.string, range: target)
+                    }
                     return
                 }
             }
             if match.numberOfRanges > rule.commentGroup {
                 let commentRange = match.range(at: rule.commentGroup)
                 if commentRange.location != NSNotFound {
-                    textStorage.addAttribute(.foregroundColor, value: Theme.comment, range: commentRange)
+                    let target = clipRange.map { NSIntersectionRange(commentRange, $0) } ?? commentRange
+                    if target.length > 0 {
+                        textStorage.addAttribute(.foregroundColor, value: Theme.comment, range: target)
+                    }
                 }
             }
+        }
+    }
+
+    private static func isASCIILetter(_ ch: unichar) -> Bool {
+        (ch >= 0x41 && ch <= 0x5A) || (ch >= 0x61 && ch <= 0x7A)
+    }
+
+    private static func isHTMLTagNameChar(_ ch: unichar) -> Bool {
+        isASCIILetter(ch) || (ch >= 0x30 && ch <= 0x39) || ch == 0x2D || ch == 0x3A // 0-9, -, :
+    }
+
+    private static func isHTMLAttrChar(_ ch: unichar) -> Bool {
+        isASCIILetter(ch) || (ch >= 0x30 && ch <= 0x39) || ch == 0x2D || ch == 0x3A || ch == 0x5F || ch == 0x2E // -, :, _, .
+    }
+
+    private static func isHTMLWhitespace(_ ch: unichar) -> Bool {
+        ch == 0x20 || ch == 0x09 || ch == 0x0A || ch == 0x0D
+    }
+
+    /// Scans HTML from offset 0 through `NSMaxRange(range)` so embedded `<style>`/`<script>`
+    /// blocks and HTML tags/strings are highlighted accurately even on partial viewport ranges.
+    private static func highlightHTML(to textStorage: NSTextStorage, string: String, range: NSRange) {
+        let ns = string as NSString
+        let totalLength = ns.length
+        let rangeEnd = NSMaxRange(range)
+        var pos = 0
+
+        let addClippedColor: (NSColor, NSRange) -> Void = { color, span in
+            let clipped = NSIntersectionRange(span, range)
+            if clipped.length > 0 {
+                textStorage.addAttribute(.foregroundColor, value: color, range: clipped)
+            }
+        }
+
+        while pos < rangeEnd {
+            let searchRange = NSRange(location: pos, length: rangeEnd - pos)
+            let ltRange = ns.range(of: "<", options: .literal, range: searchRange)
+            if ltRange.location == NSNotFound {
+                highlightHTMLEntities(to: textStorage, string: string, span: searchRange, range: range)
+                break
+            }
+
+            let ltLoc = ltRange.location
+            if ltLoc > pos {
+                highlightHTMLEntities(
+                    to: textStorage,
+                    string: string,
+                    span: NSRange(location: pos, length: ltLoc - pos),
+                    range: range
+                )
+            }
+
+            guard ltLoc + 1 < totalLength else { break }
+            let c1 = ns.character(at: ltLoc + 1)
+
+            // HTML comment: <!-- ... -->
+            if c1 == 0x21 /* '!' */,
+               ltLoc + 4 <= totalLength,
+               ns.character(at: ltLoc + 2) == 0x2D /* '-' */,
+               ns.character(at: ltLoc + 3) == 0x2D /* '-' */ {
+                let close = ns.range(of: "-->", options: .literal, range: NSRange(location: ltLoc + 4, length: totalLength - (ltLoc + 4)))
+                let endLoc = close.location != NSNotFound ? NSMaxRange(close) : totalLength
+                addClippedColor(Theme.comment, NSRange(location: ltLoc, length: endLoc - ltLoc))
+                pos = endLoc
+                continue
+            }
+
+            // Declaration or processing instruction: <!DOCTYPE ...>, <?xml ...?>
+            if c1 == 0x21 /* '!' */ || c1 == 0x3F /* '?' */ {
+                let gt = ns.range(of: ">", options: .literal, range: NSRange(location: ltLoc + 2, length: totalLength - (ltLoc + 2)))
+                let endLoc = gt.location != NSNotFound ? NSMaxRange(gt) : totalLength
+                addClippedColor(Theme.typeOrTag, NSRange(location: ltLoc, length: endLoc - ltLoc))
+                pos = endLoc
+                continue
+            }
+
+            // Opening or closing tag: <tag ...> or </tag>
+            let isClosing = (c1 == 0x2F /* '/' */)
+            let nameStart = ltLoc + (isClosing ? 2 : 1)
+            guard nameStart < totalLength, isASCIILetter(ns.character(at: nameStart)) else {
+                pos = ltLoc + 1
+                continue
+            }
+
+            var nameEnd = nameStart + 1
+            while nameEnd < totalLength && isHTMLTagNameChar(ns.character(at: nameEnd)) {
+                nameEnd += 1
+            }
+            addClippedColor(Theme.keyword, NSRange(location: nameStart, length: nameEnd - nameStart))
+
+            // Scan attributes inside the tag up to unquoted '>'
+            var scan = nameEnd
+            var tagEnd = totalLength
+            var isSelfClosing = false
+            while scan < totalLength {
+                let ch = ns.character(at: scan)
+                if ch == 0x3E /* '>' */ {
+                    if scan > nameEnd && ns.character(at: scan - 1) == 0x2F /* '/' */ {
+                        isSelfClosing = true
+                    }
+                    tagEnd = scan + 1
+                    break
+                } else if ch == 0x22 /* '"' */ || ch == 0x27 /* '\'' */ {
+                    let quoteChar = ch
+                    let qStart = scan
+                    scan += 1
+                    while scan < totalLength {
+                        let qch = ns.character(at: scan)
+                        if qch == 0x5C /* '\\' */ && scan + 1 < totalLength {
+                            scan += 2
+                            continue
+                        }
+                        if qch == quoteChar {
+                            scan += 1
+                            break
+                        }
+                        scan += 1
+                    }
+                    addClippedColor(Theme.string, NSRange(location: qStart, length: scan - qStart))
+                    continue
+                } else if !isClosing && isHTMLWhitespace(ch) {
+                    var attrStart = scan + 1
+                    while attrStart < totalLength && isHTMLWhitespace(ns.character(at: attrStart)) {
+                        attrStart += 1
+                    }
+                    if attrStart < totalLength && (isASCIILetter(ns.character(at: attrStart)) || ns.character(at: attrStart) == 0x5F || ns.character(at: attrStart) == 0x3A) {
+                        var attrEnd = attrStart + 1
+                        while attrEnd < totalLength && isHTMLAttrChar(ns.character(at: attrEnd)) {
+                            attrEnd += 1
+                        }
+                        var eqCheck = attrEnd
+                        while eqCheck < totalLength && isHTMLWhitespace(ns.character(at: eqCheck)) {
+                            eqCheck += 1
+                        }
+                        if eqCheck < totalLength && ns.character(at: eqCheck) == 0x3D /* '=' */ {
+                            addClippedColor(Theme.attribute, NSRange(location: attrStart, length: attrEnd - attrStart))
+                            scan = eqCheck + 1
+                            continue
+                        }
+                    }
+                }
+                scan += 1
+            }
+
+            // Embedded <style> (CSS) and <script> (JS) body
+            if !isClosing && !isSelfClosing && tagEnd < totalLength {
+                let tagName = ns.substring(with: NSRange(location: nameStart, length: nameEnd - nameStart)).lowercased()
+                if tagName == "style" || tagName == "script" {
+                    let closingPrefix = tagName == "style" ? "</style" : "</script"
+                    let closeLoc = findClosingHTMLTag(prefix: closingPrefix, in: ns, from: tagEnd, totalLength: totalLength)
+                    let innerRange = NSRange(location: tagEnd, length: closeLoc - tagEnd)
+                    let intersectedInner = NSIntersectionRange(innerRange, range)
+                    if intersectedInner.length > 0 {
+                        let pad = 4096
+                        let evalStart = max(innerRange.location, intersectedInner.location - pad)
+                        let evalEnd = min(NSMaxRange(innerRange), NSMaxRange(intersectedInner) + pad)
+                        let evalRange = NSRange(location: evalStart, length: evalEnd - evalStart)
+                        if tagName == "style" {
+                            applyRules(cssRules, to: textStorage, string: string, range: evalRange, clipRange: intersectedInner)
+                            applyLiteralsAndComments(cssLiteralCommentRule, to: textStorage, string: string, range: evalRange, clipRange: intersectedInner)
+                        } else {
+                            applyRules(jsRules, to: textStorage, string: string, range: evalRange, clipRange: intersectedInner)
+                            applyLiteralsAndComments(jsLiteralCommentRule, to: textStorage, string: string, range: evalRange, clipRange: intersectedInner)
+                        }
+                    }
+                    pos = closeLoc
+                    continue
+                }
+            }
+
+            pos = tagEnd
+        }
+    }
+
+    private static func findClosingHTMLTag(prefix: String, in ns: NSString, from start: Int, totalLength: Int) -> Int {
+        let prefixLen = (prefix as NSString).length
+        var searchStart = start
+        while searchStart < totalLength {
+            let match = ns.range(of: prefix, options: [.caseInsensitive, .literal], range: NSRange(location: searchStart, length: totalLength - searchStart))
+            if match.location == NSNotFound { return totalLength }
+            var after = NSMaxRange(match)
+            while after < totalLength && isHTMLWhitespace(ns.character(at: after)) {
+                after += 1
+            }
+            if after < totalLength && ns.character(at: after) == 0x3E /* '>' */ {
+                return match.location
+            }
+            searchStart = match.location + prefixLen
+        }
+        return totalLength
+    }
+
+    private static func highlightHTMLEntities(to textStorage: NSTextStorage, string: String, span: NSRange, range: NSRange) {
+        let target = NSIntersectionRange(span, range)
+        guard target.length > 0 else { return }
+        htmlEntityRegex.enumerateMatches(in: string, options: [], range: target) { match, _, _ in
+            guard let match = match else { return }
+            textStorage.addAttribute(.foregroundColor, value: Theme.number, range: match.range)
         }
     }
 }

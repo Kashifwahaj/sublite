@@ -181,6 +181,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     private var highlightWorkItem: DispatchWorkItem?
+    private var scrollHighlightWorkItem: DispatchWorkItem?
+    private var highlightedLargeFileRange: NSRange?
     private var previewUpdateWorkItem: DispatchWorkItem?
     private var searchMatches: [NSRange] = []
     private var currentMatchIndex = -1
@@ -270,6 +272,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         // Gutter line numbers (placed beside scrollView so NSScrollView ruler insets don't clip TextView)
         lineNumberView = LineNumberRulerView(textView: textView, scrollView: editorScrollView)
         lineNumberView.translatesAutoresizingMaskIntoConstraints = false
+
+        editorScrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(editorDidScroll),
+            name: NSView.boundsDidChangeNotification,
+            object: editorScrollView.contentView
+        )
 
         // Right pane (Gutter + Editor + Find Bar)
         let rightPane = NSView()
@@ -616,6 +626,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         if let monitor = overlayEventMonitor {
             NSEvent.removeMonitor(monitor)
         }
@@ -901,6 +912,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         currentFileURL = nil
         currentLanguage = .plainText
         isDirty = false
+        highlightWorkItem?.cancel()
+        scrollHighlightWorkItem?.cancel()
+        highlightedLargeFileRange = nil
         textView.string = ""
         lineNumberView.invalidateLineCache()
         updateChrome()
@@ -929,9 +943,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             isDirty = false
             autoSaveWorkItem?.cancel()
             quickOpenPanel.recordRecentFile(url)
+            scrollHighlightWorkItem?.cancel()
+            highlightedLargeFileRange = nil
+            textView.typingAttributes = [
+                .foregroundColor: Theme.text,
+                .font: editorFont
+            ]
             textView.string = content
             lineNumberView.invalidateLineCache()
-            applyHighlighting()
             if let tc = textView.textContainer {
                 textView.layoutManager?.ensureLayout(for: tc)
             }
@@ -941,6 +960,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
                 textView.setSelectedRange(NSRange(location: 0, length: 0))
                 textView.scrollToBeginningOfDocument(nil)
             }
+            applyHighlighting(resetFullBaseAttributes: true)
             textView.needsDisplay = true
             updateChrome()
             if hasMarkdownFileOpen && !markdownPreviewView.isHidden {
@@ -987,6 +1007,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             currentFileURL = nil
             currentLanguage = .plainText
             isDirty = false
+            highlightWorkItem?.cancel()
+            scrollHighlightWorkItem?.cancel()
+            highlightedLargeFileRange = nil
             textView.string = ""
             lineNumberView.invalidateLineCache()
             if !findBar.isHidden {
@@ -1566,7 +1589,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         UserDefaults.standard.set(Double(clamped), forKey: Self.editorFontSizeKey)
         let font = editorFont
         textView.font = font
-        applyHighlighting()
+        applyHighlighting(resetFullBaseAttributes: true)
         lineNumberView.refresh()
     }
 
@@ -1591,13 +1614,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             currentFileURL = url
             currentLanguage = CodeLanguage.detect(from: url)
             saveFile()
-            applyHighlighting()
+            applyHighlighting(resetFullBaseAttributes: true)
         }
     }
 
     // MARK: - Syntax Highlighting & Status
     func textDidChange(_ notification: Notification) {
         isDirty = true
+        highlightedLargeFileRange = nil
         updateChrome()
         scheduleHighlighting()
         scheduleMarkdownPreviewUpdate()
@@ -1611,38 +1635,71 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         updateCursorPosition()
     }
 
-    private func scheduleHighlighting() {
+    private func scheduleHighlighting(delay: TimeInterval = 0.05) {
         highlightWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in self?.applyHighlighting() }
         highlightWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    @objc private func editorDidScroll(_ notification: Notification) {
+        guard let storage = textView.textStorage, storage.length > 100_000,
+              let lm = textView.layoutManager,
+              let tc = textView.textContainer else { return }
+        let visibleRect = editorScrollView.contentView.bounds
+        let glyphRange = lm.glyphRange(forBoundingRect: visibleRect, in: tc)
+        let charRange = lm.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        if let covered = highlightedLargeFileRange,
+           charRange.location >= covered.location,
+           NSMaxRange(charRange) <= NSMaxRange(covered) {
+            return
+        }
+        scrollHighlightWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.applyHighlighting() }
+        scrollHighlightWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02, execute: item)
     }
 
     @objc private func languageChanged(_ sender: NSPopUpButton) {
         guard let title = sender.selectedItem?.title,
               let lang = CodeLanguage(rawValue: title) else { return }
         currentLanguage = lang
-        applyHighlighting()
+        applyHighlighting(resetFullBaseAttributes: true)
     }
 
-    private func applyHighlighting() {
+    private func applyHighlighting(resetFullBaseAttributes: Bool = false) {
         guard let storage = textView.textStorage else { return }
         let length = storage.length
+        guard length > 0 else {
+            highlightedLargeFileRange = nil
+            return
+        }
         if length > 100_000,
            let lm = textView.layoutManager,
            let tc = textView.textContainer {
+            if resetFullBaseAttributes {
+                storage.beginEditing()
+                storage.setAttributes([
+                    .foregroundColor: Theme.text,
+                    .font: editorFont
+                ], range: NSRange(location: 0, length: length))
+                storage.endEditing()
+            }
             let visibleRect = editorScrollView.contentView.bounds
             let glyphRange = lm.glyphRange(forBoundingRect: visibleRect, in: tc)
             let charRange = lm.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
-            let start = max(0, charRange.location - 2000)
-            let end = min(length, NSMaxRange(charRange) + 2000)
+            let start = max(0, charRange.location - 4000)
+            let end = min(length, NSMaxRange(charRange) + 4000)
+            let highlightRange = NSRange(location: start, length: end - start)
             SyntaxHighlighter.highlight(
                 textStorage: storage,
                 language: currentLanguage,
                 font: editorFont,
-                range: NSRange(location: start, length: end - start)
+                range: highlightRange
             )
+            highlightedLargeFileRange = highlightRange
         } else {
+            highlightedLargeFileRange = nil
             SyntaxHighlighter.highlight(textStorage: storage, language: currentLanguage, font: editorFont)
         }
     }
