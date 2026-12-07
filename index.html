@@ -2088,7 +2088,7 @@ editor built in pure Swift and AppKit.
                 <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
                 Icon-Only Liquid Glass Controls
               </h3>
-              <p>Every session header has circular icon-only Liquid Glass buttons for Run, AI CLI, Live Voice, Voice Dictate (<span class="inline-kbd">&#8679;&#8984;V</span>), Mute, and Stop—right-click any icon to edit.</p>
+              <p>Every session header has circular icon-only Liquid Glass buttons for Run, AI CLI, Live Voice, Voice Dictate (<span class="inline-kbd">&#8679;&#8984;V</span>), Mute, and Stop—right-click any icon to edit, with confirmation before closing active sessions.</p>
             </div>
           </div>
 
@@ -2213,7 +2213,7 @@ editor built in pure Swift and AppKit.
             <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12"/></svg>
             <div>
               <h3>11-Language Syntax Highlighting</h3>
-              <p>Swift, Rust, Go, JavaScript, TypeScript, HTML/XML/SVG (with embedded style/script), CSS/SCSS/LESS, JSON, Java, Markdown, and Plain Text.</p>
+              <p>Swift, Rust, Go, JavaScript, TypeScript, HTML/XML/SVG (embedded CSS/JS), CSS/SCSS/LESS (with hex color swatches), JSON, Java, Markdown, and Plain Text.</p>
             </div>
           </div>
           <div class="feature-row">
@@ -2255,14 +2255,14 @@ editor built in pure Swift and AppKit.
             <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
             <div>
               <h3>Live Markdown Preview</h3>
-              <p>Side-by-side WebKit-powered Markdown rendering toggled directly from the status bar.</p>
+              <p>Side-by-side WebKit preview with scroll-preserving live updates, tables, task lists, blockquotes, and clickable external links.</p>
             </div>
           </div>
           <div class="feature-row">
             <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h14"/></svg>
             <div>
               <h3>Fast Line Gutter &amp; Find/Replace</h3>
-              <p><code>O(log N)</code> cached line-number gutter with inline Find &amp; Replace (<span class="inline-kbd">&#8984;F</span> / <span class="inline-kbd">&#8997;&#8984;F</span>) and match highlighting.</p>
+              <p><code>O(log N)</code> cached line-number gutter, viewport-aware large-file scroll highlighting, and inline Find &amp; Replace (<span class="inline-kbd">&#8984;F</span> / <span class="inline-kbd">&#8997;&#8984;F</span>).</p>
             </div>
           </div>
           <div class="feature-row">
@@ -2415,7 +2415,7 @@ open SubLite.app</pre>
         editor: 'Native AppKit editor with One Dark Pro syntax highlighting, floating Liquid Glass controls, and integrated zsh terminal.',
         quickopen: 'Subsequence fuzzy Quick Open (⌘P) on a frosted Liquid Glass surface with recent-file prioritization.',
         search: 'Folder-wide Global Search (⇧⌘F) with Match Case toggle and highlighted line previews.',
-        markdown: 'Side-by-side live Markdown preview rendered natively with WebKit.',
+        markdown: 'Side-by-side live Markdown preview with scroll-preserving updates, tables, and task lists rendered natively with WebKit.',
         agents: 'Dockable right-hand terminal sidepanel running multiple concurrent Claude and Antigravity agent PTYs.',
         onboarding: 'Guided Command Setup onboarding screen to configure Claude, Antigravity, Run, and voice shortcuts.'
       };
