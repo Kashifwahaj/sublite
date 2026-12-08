@@ -137,8 +137,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var extraTerminals: [TerminalView] = []
     private weak var draggedPane: NSView?
     private var pendingHoveredRegion: TerminalDockPosition?
+    private static let wordWrapKey = "SubLite.WordWrapEnabled"
     private var isSidebarOnRight = false
-    private var isWordWrapEnabled = false
+    private(set) var isWordWrapEnabled: Bool = UserDefaults.standard.bool(forKey: EditorWindowController.wordWrapKey)
     private var terminalDockPosition: TerminalDockPosition = .right
 
     var isAutoSaveEnabled: Bool {
@@ -233,6 +234,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             redistributeRightSplit()
             let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
             terminalView.ensureStarted(in: dir)
+        }
+        if isWordWrapEnabled {
+            applyWordWrap()
         }
     }
 
@@ -677,6 +681,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         // Collapse sidebar initially until a folder is opened (before layout so splitView starts full-width)
         fileTree.containerView.isHidden = true
         applyBottomBarVisibility()
+        applyWordWrap()
         splitView.adjustSubviews()
         redistributeRightSplit()
         applyProjectTint()
@@ -1609,17 +1614,25 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     func toggleWordWrap() {
         isWordWrapEnabled.toggle()
+        UserDefaults.standard.set(isWordWrapEnabled, forKey: Self.wordWrapKey)
+        applyWordWrap()
+    }
+
+    private func applyWordWrap() {
         wrapBtn.title = isWordWrapEnabled ? "Wrap: On" : "Wrap: Off"
         wrapBtn.contentTintColor = isWordWrapEnabled
             ? NSColor(hex: 0x61AFEF)
             : NSColor(white: 0.78, alpha: 1.0)
 
         if isWordWrapEnabled {
-            let contentWidth = max(200, editorScrollView.contentSize.width)
+            let contentWidth = editorScrollView.contentSize.width
             textView.isHorizontallyResizable = false
             textView.textContainer?.widthTracksTextView = true
-            textView.textContainer?.containerSize = NSSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude)
-            textView.frame.size.width = contentWidth
+            if contentWidth > 0 {
+                let targetWidth = max(200, contentWidth)
+                textView.textContainer?.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+                textView.frame.size.width = contentWidth
+            }
             editorScrollView.hasHorizontalScroller = false
         } else {
             textView.isHorizontallyResizable = true

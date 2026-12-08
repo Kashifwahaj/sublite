@@ -526,6 +526,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if menuItem.action == #selector(toggleAutoSave) {
             let enabled = activeEditorController?.isAutoSaveEnabled ?? true
             menuItem.state = enabled ? .on : .off
+        } else if menuItem.action == #selector(toggleWordWrap) {
+            let enabled = activeEditorController?.isWordWrapEnabled ?? false
+            menuItem.state = enabled ? .on : .off
         } else if menuItem.action == #selector(toggleBottomBar) {
             let hidden = activeEditorController?.isBottomBarHidden ?? false
             menuItem.title = hidden ? "Show Bottom Bar" : "Hide Bottom Bar"
