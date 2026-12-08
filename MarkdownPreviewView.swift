@@ -7,8 +7,17 @@ final class MarkdownPreviewView: NSView, WKNavigationDelegate {
     private var lastBaseURL: URL?
     private var pendingBodyHTML: String?
 
+    private static let mermaidScriptSource: String? = {
+        guard let url = Bundle.main.url(forResource: "mermaid.min", withExtension: "js") else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }()
+
     override init(frame frameRect: NSRect) {
         let config = WKWebViewConfiguration()
+        if let mermaidJS = Self.mermaidScriptSource {
+            let userScript = WKUserScript(source: mermaidJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            config.userContentController.addUserScript(userScript)
+        }
         webView = WKWebView(frame: .zero, configuration: config)
         super.init(frame: frameRect)
         wantsLayer = true
@@ -36,6 +45,15 @@ final class MarkdownPreviewView: NSView, WKNavigationDelegate {
 
     func update(markdown: String, baseURL: URL? = nil, resetScroll: Bool = false) {
         let bodyHTML = Self.markdownToHTML(markdown)
+        renderBodyHTML(bodyHTML, baseURL: baseURL, resetScroll: resetScroll)
+    }
+
+    func update(mermaid: String, baseURL: URL? = nil, resetScroll: Bool = false) {
+        let bodyHTML = Self.mermaidToHTML(mermaid)
+        renderBodyHTML(bodyHTML, baseURL: baseURL, resetScroll: resetScroll)
+    }
+
+    private func renderBodyHTML(_ bodyHTML: String, baseURL: URL?, resetScroll: Bool) {
         if !resetScroll && isPageLoaded && lastBaseURL == baseURL {
             applyBodyHTML(bodyHTML)
             return
@@ -154,9 +172,119 @@ final class MarkdownPreviewView: NSView, WKNavigationDelegate {
                 margin: 1.4em 0;
             }
             img { max-width: 100%; border-radius: 4px; }
+            .mermaid-block {
+                margin: 1em 0;
+                padding: 14px;
+                background-color: #21252B;
+                border: 1px solid #3E4451;
+                border-radius: 6px;
+                overflow-x: auto;
+                text-align: center;
+            }
+            .mermaid-standalone {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: flex-start;
+                min-height: calc(100vh - 44px);
+                padding: 8px 0;
+                overflow-x: auto;
+            }
+            .mermaid {
+                width: 100%;
+                text-align: center;
+            }
+            .mermaid svg {
+                max-width: 100%;
+                height: auto;
+            }
+            .mermaid-empty {
+                color: #5C6370;
+                font-style: italic;
+                text-align: center;
+                padding: 48px 16px;
+            }
+            .mermaid-error {
+                text-align: left;
+                font-family: "SF Mono", Menlo, monospace;
+                font-size: 12px;
+                color: #E06C75;
+                background-color: rgba(224, 108, 117, 0.1);
+                border: 1px solid rgba(224, 108, 117, 0.35);
+                border-radius: 6px;
+                padding: 10px 12px;
+                white-space: pre-wrap;
+                margin-bottom: 10px;
+            }
         </style>
         </head>
         <body>\(bodyHTML)</body>
+        <script>
+            let mermaidInitialized = false;
+            let renderGeneration = 0;
+            let renderCounter = 0;
+
+            function ensureMermaidInit() {
+                if (mermaidInitialized || typeof window.mermaid === 'undefined') return;
+                window.mermaid.initialize({
+                    startOnLoad: false,
+                    theme: 'dark',
+                    securityLevel: 'loose',
+                    themeVariables: {
+                        background: '#282C34',
+                        primaryColor: '#2C313C',
+                        primaryTextColor: '#ABB2BF',
+                        primaryBorderColor: '#61AFEF',
+                        lineColor: '#61AFEF',
+                        secondaryColor: '#21252B',
+                        tertiaryColor: '#282C34',
+                        noteBkgColor: '#21252B',
+                        noteTextColor: '#ABB2BF',
+                        noteBorderColor: '#3E4451',
+                        fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif'
+                    }
+                });
+                mermaidInitialized = true;
+            }
+
+            window.renderMermaid = async function() {
+                const nodes = Array.from(document.querySelectorAll('.mermaid'));
+                if (nodes.length === 0) return;
+                if (typeof window.mermaid === 'undefined') {
+                    nodes.forEach(el => {
+                        el.innerHTML = '<div class="mermaid-error">Mermaid renderer unavailable (mermaid.min.js not found).</div>';
+                    });
+                    return;
+                }
+                ensureMermaidInit();
+                const gen = ++renderGeneration;
+                for (const el of nodes) {
+                    if (gen !== renderGeneration) return;
+                    const source = el.textContent || '';
+                    if (!source.trim()) continue;
+                    const id = 'mmd-svg-' + (++renderCounter);
+                    try {
+                        await window.mermaid.parse(source);
+                        const result = await window.mermaid.render(id, source);
+                        if (gen !== renderGeneration) return;
+                        el.innerHTML = result.svg;
+                        if (typeof result.bindFunctions === 'function') {
+                            result.bindFunctions(el);
+                        }
+                    } catch (err) {
+                        if (gen !== renderGeneration) return;
+                        const msg = (err && err.message) ? err.message : String(err);
+                        const errDiv = document.createElement('div');
+                        errDiv.className = 'mermaid-error';
+                        errDiv.textContent = msg;
+                        el.innerHTML = '';
+                        el.appendChild(errDiv);
+                    }
+                }
+            };
+
+            document.addEventListener('DOMContentLoaded', () => { window.renderMermaid(); });
+        </script>
         </html>
         """
         webView.loadHTMLString(html, baseURL: baseURL)
@@ -169,7 +297,7 @@ final class MarkdownPreviewView: NSView, WKNavigationDelegate {
         }
         guard let data = try? JSONSerialization.data(withJSONObject: [bodyHTML]),
               let json = String(data: data, encoding: .utf8) else { return }
-        webView.evaluateJavaScript("if (document.body) { document.body.innerHTML = \(json)[0]; }", completionHandler: nil)
+        webView.evaluateJavaScript("if (document.body) { document.body.innerHTML = \(json)[0]; if (window.renderMermaid) { window.renderMermaid(); } }", completionHandler: nil)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -265,10 +393,18 @@ final class MarkdownPreviewView: NSView, WKNavigationDelegate {
         return alignments
     }
 
+    static func mermaidToHTML(_ source: String) -> String {
+        if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "<div class=\"mermaid-empty\">Empty Mermaid diagram</div>"
+        }
+        return "<div class=\"mermaid-standalone\"><div class=\"mermaid\">\(escapeHTML(source))</div></div>"
+    }
+
     static func markdownToHTML(_ markdown: String) -> String {
         let lines = markdown.components(separatedBy: .newlines)
         var html: [String] = []
         var inCodeBlock = false
+        var codeLanguage = ""
         var codeLines: [String] = []
         var inUL = false
         var inTaskList = false
@@ -296,10 +432,17 @@ final class MarkdownPreviewView: NSView, WKNavigationDelegate {
                 closeLists()
                 flushBlockquote()
                 if inCodeBlock {
-                    html.append("<pre><code>\(escapeHTML(codeLines.joined(separator: "\n")))</code></pre>")
+                    let code = codeLines.joined(separator: "\n")
+                    if codeLanguage == "mermaid" {
+                        html.append("<div class=\"mermaid-block\"><div class=\"mermaid\">\(escapeHTML(code))</div></div>")
+                    } else {
+                        html.append("<pre><code>\(escapeHTML(code))</code></pre>")
+                    }
                     codeLines.removeAll()
+                    codeLanguage = ""
                     inCodeBlock = false
                 } else {
+                    codeLanguage = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces).lowercased()
                     inCodeBlock = true
                 }
                 index += 1

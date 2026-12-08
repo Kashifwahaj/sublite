@@ -169,13 +169,27 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     private var hasMarkdownFileOpen: Bool {
-        guard recentProjectsView.isHidden, let url = currentFileURL else { return false }
+        guard recentProjectsView.isHidden else { return false }
+        if currentLanguage == .markdown { return true }
+        guard let url = currentFileURL else { return false }
         let ext = url.pathExtension.lowercased()
         return ext == "md" || ext == "markdown" || ext == "mdown"
     }
 
-    private var canShowMarkdownPreview: Bool {
-        return hasMarkdownFileOpen && !editorPreviewSplitView.isHidden
+    private var hasMermaidFileOpen: Bool {
+        guard recentProjectsView.isHidden else { return false }
+        if currentLanguage == .mermaid { return true }
+        guard let url = currentFileURL else { return false }
+        let ext = url.pathExtension.lowercased()
+        return ext == "mmd" || ext == "mermaid"
+    }
+
+    private var hasPreviewableFileOpen: Bool {
+        return hasMarkdownFileOpen || hasMermaidFileOpen
+    }
+
+    private var canShowPreview: Bool {
+        return hasPreviewableFileOpen && !editorPreviewSplitView.isHidden
     }
 
     private static let editorFontSizeKey = "SubLite.EditorFontSize"
@@ -1106,8 +1120,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             applyHighlighting(resetFullBaseAttributes: true)
             textView.needsDisplay = true
             updateChrome()
-            if hasMarkdownFileOpen && !markdownPreviewView.isHidden {
-                updateMarkdownPreview(resetScroll: true)
+            if hasPreviewableFileOpen && !markdownPreviewView.isHidden {
+                updatePreview(resetScroll: true)
             }
             window?.makeFirstResponder(textView)
         } catch {
@@ -1259,7 +1273,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     func toggleMarkdownPreview() {
         if markdownPreviewView.isHidden {
-            guard canShowMarkdownPreview else { return }
+            guard canShowPreview else { return }
             markdownPreviewView.isHidden = false
             refreshEditorPreviewSplitLayout()
             let total = editorPreviewSplitView.bounds.width
@@ -1267,7 +1281,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
                 editorPreviewSplitView.setPosition(floor(total * 0.5), ofDividerAt: 0)
             }
             editorPreviewSplitView.layoutSubtreeIfNeeded()
-            updateMarkdownPreview(resetScroll: true)
+            updatePreview(resetScroll: true)
         } else {
             closeMarkdownPreview()
         }
@@ -1302,20 +1316,29 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             : NSColor(hex: 0x61AFEF)
     }
 
-    private func updateMarkdownPreview(resetScroll: Bool = false) {
-        guard !markdownPreviewView.isHidden, hasMarkdownFileOpen else { return }
-        markdownPreviewView.update(
-            markdown: textView.string,
-            baseURL: currentFileURL?.deletingLastPathComponent(),
-            resetScroll: resetScroll
-        )
+    private func updatePreview(resetScroll: Bool = false) {
+        guard !markdownPreviewView.isHidden, hasPreviewableFileOpen else { return }
+        let baseURL = currentFileURL?.deletingLastPathComponent()
+        if hasMermaidFileOpen {
+            markdownPreviewView.update(
+                mermaid: textView.string,
+                baseURL: baseURL,
+                resetScroll: resetScroll
+            )
+        } else {
+            markdownPreviewView.update(
+                markdown: textView.string,
+                baseURL: baseURL,
+                resetScroll: resetScroll
+            )
+        }
     }
 
-    private func scheduleMarkdownPreviewUpdate() {
-        guard !markdownPreviewView.isHidden, hasMarkdownFileOpen else { return }
+    private func schedulePreviewUpdate() {
+        guard !markdownPreviewView.isHidden, hasPreviewableFileOpen else { return }
         previewUpdateWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            self?.updateMarkdownPreview(resetScroll: false)
+            self?.updatePreview(resetScroll: false)
         }
         previewUpdateWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
@@ -1778,7 +1801,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         highlightedLargeFileRange = nil
         updateChrome()
         scheduleHighlighting()
-        scheduleMarkdownPreviewUpdate()
+        schedulePreviewUpdate()
         scheduleAutoSave()
         if !findBar.isHidden {
             performSearch(query: findBar.findField.stringValue, caseSensitive: findBar.isCaseSensitive)
@@ -1819,6 +1842,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
               let lang = CodeLanguage(rawValue: title) else { return }
         currentLanguage = lang
         applyHighlighting(resetFullBaseAttributes: true)
+        updateChrome()
+        if hasPreviewableFileOpen && !markdownPreviewView.isHidden {
+            updatePreview(resetScroll: true)
+        }
     }
 
     private func applyHighlighting(resetFullBaseAttributes: Bool = false) {
@@ -1874,10 +1901,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let isHTMLFile = (ext == "html" || ext == "htm")
         openInBrowserBtn.isHidden = !(isHTMLFile && currentFileURL != nil)
 
-        if !hasMarkdownFileOpen && !markdownPreviewView.isHidden {
+        if !hasPreviewableFileOpen && !markdownPreviewView.isHidden {
             closeMarkdownPreview()
         }
-        let showPreviewBtn = canShowMarkdownPreview
+        let showPreviewBtn = canShowPreview
         previewBtn.isHidden = !showPreviewBtn
         pathLabelTrailingToPreviewConstraint.isActive = showPreviewBtn
         pathLabelTrailingToSidebarConstraint.isActive = !showPreviewBtn

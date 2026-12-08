@@ -10,6 +10,7 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 
 cp info.plist "$APP_BUNDLE/Contents/Info.plist"
 cp AppIcon.icns "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+cp mermaid.min.js "$APP_BUNDLE/Contents/Resources/mermaid.min.js"
 
 swiftc -O -swift-version 5 \
     SyntaxHighlighter.swift \

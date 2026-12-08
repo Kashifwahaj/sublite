@@ -281,6 +281,7 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
                 return
             }
             if let chars = event.charactersIgnoringModifiers?.lowercased() {
+                if chars == "a" { selectAllVisible(); return }
                 if chars == "c" { copySelection(); return }
                 if chars == "v" { pasteToPTY(); return }
                 if chars == "k" { clearAll(); onClear?(); return }
@@ -306,7 +307,9 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
         }
 
         switch event.keyCode {
-        case 36, 76: sendString("\r"); return
+        case 36, 76:
+            sendString(flags.contains(.shift) ? "\n" : "\r")
+            return
         case 51:
             if flags.contains(.option) || isTabPressed {
                 sendString("\u{1B}\u{7F}")
@@ -420,6 +423,17 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
 
     func characterIndex(for point: NSPoint) -> Int {
         return 0
+    }
+
+    override func selectAll(_ sender: Any?) {
+        selectAllVisible()
+    }
+
+    private func selectAllVisible() {
+        guard rows > 0, cols > 0 else { return }
+        selStart = (0, 0)
+        selEnd = (rows - 1, cols - 1)
+        needsDisplay = true
     }
 
     private func copySelection() {

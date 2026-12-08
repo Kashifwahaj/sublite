@@ -31,6 +31,7 @@ enum CodeLanguage: String, CaseIterable {
     case rust = "Rust"
     case go = "Go"
     case markdown = "Markdown"
+    case mermaid = "Mermaid"
 
     static func detect(from url: URL?) -> CodeLanguage {
         guard let ext = url?.pathExtension.lowercased() else { return .plainText }
@@ -45,6 +46,7 @@ enum CodeLanguage: String, CaseIterable {
         case "rs": return .rust
         case "go": return .go
         case "md", "markdown", "mdown": return .markdown
+        case "mmd", "mermaid": return .mermaid
         default: return .plainText
         }
     }
@@ -444,6 +446,13 @@ final class SyntaxHighlighter {
         makeRule("```[\\s\\S]*?```", Theme.string)
     ]
 
+    private static let mermaidRules: [Rule] = [
+        makeRule("%%.*$", Theme.comment, options: [.anchorsMatchLines]),
+        makeRule("\"[^\"]*\"", Theme.string),
+        makeRule("\\b(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram|stateDiagram-v2|erDiagram|journey|gantt|pie|quadrantChart|requirementDiagram|gitGraph|mindmap|timeline|sankey-beta|xychart-beta|block-beta|subgraph|end|direction|participant|actor|activate|deactivate|note|loop|alt|else|opt|par|and|critical|option|break|rect|style|classDef|class|linkStyle|click|title|section|dateFormat|axisFormat|excludes|includes|LR|RL|TD|TB|BT)\\b", Theme.keyword),
+        makeRule("-->|---|-.->|-.-|==>|===|--x|--o|<-->|x--x|o--o|:::", Theme.function)
+    ]
+
     private static var cachedFont: NSFont?
     private static var cachedBaseAttrs: [NSAttributedString.Key: Any] = [:]
 
@@ -486,6 +495,7 @@ final class SyntaxHighlighter {
         case .rust: rules = rustRules; literalCommentRule = rustLiteralCommentRule
         case .go: rules = goRules; literalCommentRule = goLiteralCommentRule
         case .markdown: rules = markdownRules; literalCommentRule = nil
+        case .mermaid: rules = mermaidRules; literalCommentRule = nil
         case .plainText: rules = []; literalCommentRule = nil
         }
 
