@@ -91,6 +91,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var statusBarHeightConstraint: NSLayoutConstraint!
     private var pathLabelTrailingToPreviewConstraint: NSLayoutConstraint!
     private var pathLabelTrailingToSidebarConstraint: NSLayoutConstraint!
+    private var encodingTrailingToTintConstraint: NSLayoutConstraint!
+    private var encodingTrailingToHideBtnConstraint: NSLayoutConstraint!
     private let hideBottomBarBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Hide Bottom Bar")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)) ?? NSImage(),
@@ -123,14 +125,13 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let projectManagerPanel = ProjectManagerPanel()
     private let recentProjectsView = RecentProjectsView()
     private let titlebarTintView = NSView()
-    private let titlebarTintAccessory = NSTitlebarAccessoryViewController()
-    private let titlebarTintBtn = HandCursorButton(
+    private let projectTintBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "paintpalette", accessibilityDescription: "Project Tint Color")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)) ?? NSImage(),
         target: nil,
         action: nil
     )
-    private let titlebarTintDot = TintIndicatorDotView()
+    private let projectTintDot = TintIndicatorDotView()
     private var tintPopover: NSPopover?
     private var tintObserver: NSObjectProtocol?
     private var extraTerminals: [TerminalView] = []
@@ -253,8 +254,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         titlebarTintView.isHidden = true
         titlebarTintView.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(titlebarTintView)
-
-        setupTitlebarTintAccessory(in: window)
 
         // Configure TextView
         textView.isRichText = false
@@ -482,8 +481,28 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         hideBottomBarBtn.translatesAutoresizingMaskIntoConstraints = false
         statusBar.addSubview(hideBottomBarBtn)
 
+        projectTintBtn.isBordered = false
+        projectTintBtn.imagePosition = .imageOnly
+        projectTintBtn.contentTintColor = NSColor(white: 0.72, alpha: 1.0)
+        projectTintBtn.toolTip = "Project Tint Color"
+        projectTintBtn.target = self
+        projectTintBtn.action = #selector(projectTintButtonClicked)
+        projectTintBtn.isHidden = true
+        projectTintBtn.translatesAutoresizingMaskIntoConstraints = false
+        statusBar.addSubview(projectTintBtn)
+
+        projectTintDot.wantsLayer = true
+        projectTintDot.layer?.cornerRadius = 3.0
+        projectTintDot.layer?.borderWidth = 0.75
+        projectTintDot.layer?.borderColor = NSColor(white: 1.0, alpha: 0.75).cgColor
+        projectTintDot.isHidden = true
+        projectTintDot.translatesAutoresizingMaskIntoConstraints = false
+        statusBar.addSubview(projectTintDot)
+
         pathLabelTrailingToPreviewConstraint = pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: previewBtn.leadingAnchor, constant: -12)
         pathLabelTrailingToSidebarConstraint = pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: sidebarSideBtn.leadingAnchor, constant: -12)
+        encodingTrailingToTintConstraint = encodingLabel.trailingAnchor.constraint(equalTo: projectTintBtn.leadingAnchor, constant: -8)
+        encodingTrailingToHideBtnConstraint = encodingLabel.trailingAnchor.constraint(equalTo: hideBottomBarBtn.leadingAnchor, constant: -8)
 
         NSLayoutConstraint.activate([
             pathLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
@@ -495,7 +514,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             hideBottomBarBtn.widthAnchor.constraint(equalToConstant: 18),
             hideBottomBarBtn.heightAnchor.constraint(equalToConstant: 18),
 
-            encodingLabel.trailingAnchor.constraint(equalTo: hideBottomBarBtn.leadingAnchor, constant: -8),
+            projectTintBtn.trailingAnchor.constraint(equalTo: hideBottomBarBtn.leadingAnchor, constant: -6),
+            projectTintBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            projectTintBtn.widthAnchor.constraint(equalToConstant: 18),
+            projectTintBtn.heightAnchor.constraint(equalToConstant: 18),
+
+            projectTintDot.widthAnchor.constraint(equalToConstant: 6),
+            projectTintDot.heightAnchor.constraint(equalToConstant: 6),
+            projectTintDot.trailingAnchor.constraint(equalTo: projectTintBtn.trailingAnchor),
+            projectTintDot.bottomAnchor.constraint(equalTo: projectTintBtn.bottomAnchor),
+
+            encodingTrailingToHideBtnConstraint,
             encodingLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
             langPopup.trailingAnchor.constraint(equalTo: encodingLabel.leadingAnchor, constant: -4),
@@ -801,44 +830,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         projectManagerPanel.openManager(currentFolder: currentFolderURL)
     }
 
-    private func setupTitlebarTintAccessory(in window: NSWindow) {
-        let accessoryContainer = NSView(frame: NSRect(x: 0, y: 0, width: 34, height: 28))
-
-        titlebarTintBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 11, fixedHeight: 22, circular: true)
-        titlebarTintBtn.imagePosition = .imageOnly
-        titlebarTintBtn.toolTip = "Project Tint Color"
-        titlebarTintBtn.target = self
-        titlebarTintBtn.action = #selector(titlebarTintButtonClicked)
-        titlebarTintBtn.translatesAutoresizingMaskIntoConstraints = false
-
-        titlebarTintDot.wantsLayer = true
-        titlebarTintDot.layer?.cornerRadius = 3.5
-        titlebarTintDot.layer?.borderWidth = 0.75
-        titlebarTintDot.layer?.borderColor = NSColor(white: 1.0, alpha: 0.75).cgColor
-        titlebarTintDot.isHidden = true
-        titlebarTintDot.translatesAutoresizingMaskIntoConstraints = false
-
-        accessoryContainer.addSubview(titlebarTintBtn)
-        accessoryContainer.addSubview(titlebarTintDot)
-
-        NSLayoutConstraint.activate([
-            titlebarTintBtn.centerYAnchor.constraint(equalTo: accessoryContainer.centerYAnchor),
-            titlebarTintBtn.trailingAnchor.constraint(equalTo: accessoryContainer.trailingAnchor, constant: -10),
-            titlebarTintBtn.leadingAnchor.constraint(greaterThanOrEqualTo: accessoryContainer.leadingAnchor, constant: 2),
-
-            titlebarTintDot.widthAnchor.constraint(equalToConstant: 7),
-            titlebarTintDot.heightAnchor.constraint(equalToConstant: 7),
-            titlebarTintDot.trailingAnchor.constraint(equalTo: titlebarTintBtn.trailingAnchor, constant: 1),
-            titlebarTintDot.bottomAnchor.constraint(equalTo: titlebarTintBtn.bottomAnchor, constant: 1)
-        ])
-
-        titlebarTintAccessory.view = accessoryContainer
-        titlebarTintAccessory.layoutAttribute = .right
-        titlebarTintAccessory.isHidden = true
-        window.addTitlebarAccessoryViewController(titlebarTintAccessory)
-    }
-
-    @objc private func titlebarTintButtonClicked() {
+    @objc private func projectTintButtonClicked() {
         showProjectTintPicker()
     }
 
@@ -861,8 +853,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         )
         tintPopover = popover
 
-        if !titlebarTintAccessory.isHidden, titlebarTintBtn.window != nil {
-            popover.show(relativeTo: titlebarTintBtn.bounds, of: titlebarTintBtn, preferredEdge: .minY)
+        if !statusBar.isHidden, !projectTintBtn.isHidden, projectTintBtn.window != nil {
+            popover.show(relativeTo: projectTintBtn.bounds, of: projectTintBtn, preferredEdge: .maxY)
         } else if !fileTree.containerView.isHidden {
             popover.show(relativeTo: fileTree.containerView.bounds, of: fileTree.containerView, preferredEdge: .maxX)
         } else if let contentView = window?.contentView {
@@ -873,18 +865,27 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     private func applyProjectTint() {
         let hasFolder = (currentFolderURL != nil)
-        titlebarTintAccessory.isHidden = !hasFolder
+        projectTintBtn.isHidden = !hasFolder
+        if hasFolder {
+            encodingTrailingToHideBtnConstraint.isActive = false
+            encodingTrailingToTintConstraint.isActive = true
+        } else {
+            encodingTrailingToTintConstraint.isActive = false
+            encodingTrailingToHideBtnConstraint.isActive = true
+        }
 
         let tint = ProjectTintStore.shared.tint(for: currentFolderURL)
         if let tint = tint {
             titlebarTintView.layer?.backgroundColor = tint.blendedColor.cgColor
             titlebarTintView.isHidden = false
-            titlebarTintDot.layer?.backgroundColor = tint.baseColor.cgColor
-            titlebarTintDot.isHidden = false
+            projectTintDot.layer?.backgroundColor = tint.baseColor.cgColor
+            projectTintDot.isHidden = !hasFolder
+            projectTintBtn.contentTintColor = tint.baseColor
         } else {
             titlebarTintView.layer?.backgroundColor = NSColor.clear.cgColor
             titlebarTintView.isHidden = true
-            titlebarTintDot.isHidden = true
+            projectTintDot.isHidden = true
+            projectTintBtn.contentTintColor = NSColor(white: 0.72, alpha: 1.0)
         }
         fileTree.setTint(tint)
     }
