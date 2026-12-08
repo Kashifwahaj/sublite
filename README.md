@@ -4,7 +4,7 @@
 
 Built directly on `AppKit`, `WebKit`, and POSIX PTYs (`forkpty`) in pure Swift. Near-instant startup, One Dark Pro syntax highlighting, guided onboarding for Claude & Antigravity, and a dockable multi-agent terminal sidepanel.
 
-[Download SubLite.dmg](SubLite.dmg) · [Download SubLite.zip](SubLite.zip) · [Launch Page](index.html) · [MIT License](LICENSE)
+[Download SubLite.dmg (v1.0.0)](https://github.com/Kashifwahaj/sublite/releases/latest/download/SubLite.dmg) · [Download SubLite.zip](https://github.com/Kashifwahaj/sublite/releases/latest/download/SubLite.zip) · [GitHub Releases](https://github.com/Kashifwahaj/sublite/releases) · [Launch Page](index.html) · [MIT License](LICENSE)
 
 | Architecture | Terminal | Dependencies | Minimum OS |
 | :--- | :--- | :--- | :--- |
@@ -39,6 +39,7 @@ Built directly on `AppKit`, `WebKit`, and POSIX PTYs (`forkpty`) in pure Swift. 
 - **Explorer Sidebar (`⌘B`) & Project Manager (`⌥⌘P`)** — Create **New File…** and **New Folder…** (including nested relative paths with auto-reveal and Quick Open re-indexing), dotfile visibility, drag-and-drop, **Open in Finder** / **Open in Terminal** / **Project Tint Color…** context menu, Recent Projects persistence, and Dock menu integration.
 - **Find & Replace (`⌘F` / `⌥⌘F`)** — Inline bar with match highlighting and case-sensitivity toggle.
 - **Auto-Save, Word Wrap (`⌥Z`), Zoom & Reload (`⇧⌘R`)** — Independent editor/terminal/sidebar font zoom (`⌘+` / `⌘-` / `⌘0`) and session-preserving app reload.
+- **One-Click Auto-Updates** — Checks GitHub Releases automatically after launch (or manually via **SubLite → Check for Updates…**), downloads the latest `.dmg`/`.zip`, replaces `SubLite.app`, and restarts with your open projects and files intact.
 
 ---
 
@@ -108,6 +109,7 @@ chmod +x ship.sh
 ├── TerminalView.swift           # POSIX PTY (forkpty) terminal & ANSI parser
 ├── ProjectTint.swift            # Per-project titlebar/sidebar tint store & popover picker
 ├── RecentProjects.swift         # Recent projects store, Project Manager & Command Setup UI
+├── AppUpdater.swift             # GitHub Releases auto-updater (DMG/ZIP download, swap & relaunch)
 ├── build.sh                     # Compiles & ad-hoc signs SubLite.app
 ├── ship.sh                      # Packages SubLite.dmg and SubLite.zip
 └── info.plist                   # Bundle metadata & document type associations
