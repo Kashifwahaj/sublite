@@ -21,6 +21,7 @@ swiftc -O -swift-version 5 \
     GlobalSearchPanel.swift \
     ProjectTint.swift \
     RecentProjects.swift \
+    AppUpdater.swift \
     TerminalView.swift \
     EditorWindowController.swift \
     main.swift \

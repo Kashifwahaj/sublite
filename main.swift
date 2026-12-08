@@ -21,6 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenus()
         RecentProjectsStore.shared.syncSystemRecentDocuments()
+        AppUpdater.shared.prepareSessionForRestart = { [weak self] in
+            self?.persistSessionForRestart()
+        }
         hasFinishedLaunching = true
 
         let cliURLs = CommandLine.arguments.dropFirst()
@@ -44,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
 
         NSApp.activate(ignoringOtherApps: true)
+        AppUpdater.shared.scheduleLaunchCheck()
     }
 
     // Handles dragging files or folders onto the Dock / App icon or `open -a SubLite.app ...`
@@ -164,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             controller.openFolder(folderURL)
         }
         NSApp.activate(ignoringOtherApps: true)
+        AppUpdater.shared.scheduleLaunchCheck()
     }
 
     private func partitionURLs(_ urls: [URL]) -> (folders: [URL], files: [URL]) {
@@ -237,6 +242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // App Menu
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "About SubLite", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Check for Updates...", action: #selector(checkForUpdates), keyEquivalent: "")
+        appMenu.addItem(.separator())
         let reloadItem = NSMenuItem(title: "Reload App", action: #selector(reloadApp), keyEquivalent: "R")
         reloadItem.keyEquivalentModifierMask = [.command, .shift]
         appMenu.addItem(reloadItem)
@@ -330,7 +338,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.mainMenu = mainMenu
     }
 
-    @objc private func reloadApp() {
+    @objc private func checkForUpdates() {
+        AppUpdater.shared.checkForUpdates(interactive: true)
+    }
+
+    private func collectCurrentSession() -> [[String: String]] {
         var session: [[String: String]] = []
         for controller in windowControllers {
             controller.prepareForClose()
@@ -345,7 +357,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 session.append(entry)
             }
         }
-        relaunchApp(withSession: session)
+        return session
+    }
+
+    private func persistSessionForRestart() {
+        let session = collectCurrentSession()
+        if session.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.reloadSessionKey)
+        } else {
+            UserDefaults.standard.set(session, forKey: Self.reloadSessionKey)
+        }
+        UserDefaults.standard.synchronize()
+    }
+
+    @objc private func reloadApp() {
+        relaunchApp(withSession: collectCurrentSession())
     }
 
     private func restartApp(switchingController target: EditorWindowController, toFolder url: URL) {
@@ -403,6 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let controller = createWindowController()
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        AppUpdater.shared.scheduleLaunchCheck()
     }
 
     @objc private func newFile() {
