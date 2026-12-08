@@ -71,8 +71,23 @@ private final class SidebarHeaderView: NSView {
     }
 }
 
+private final class AlertInputDelegate: NSObject, NSTextFieldDelegate {
+    weak var submitButton: NSButton?
+
+    init(submitButton: NSButton) {
+        self.submitButton = submitButton
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField else { return }
+        let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        submitButton?.isEnabled = !trimmed.isEmpty
+    }
+}
+
 final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     private let sidebarContainer = SidebarDropContainerView()
+    private let sidebarTintView = NSView()
     var containerView: NSView { sidebarContainer }
     let scrollView = NSScrollView()
     let outlineView = NSOutlineView()
@@ -122,6 +137,8 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     var onOpenFolderRequested: (() -> Void)?
     var onShowGlobalSearch: (() -> Void)?
     var onShowProjectManager: (() -> Void)?
+    var onConfigureTint: (() -> Void)?
+    var onDidCreateItem: (() -> Void)?
     var onDropURLs: (([URL]) -> Void)? {
         didSet {
             sidebarContainer.onDropURLs = onDropURLs
@@ -136,11 +153,23 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         vibrancy.state = .active
         vibrancy.translatesAutoresizingMaskIntoConstraints = false
         sidebarContainer.addSubview(vibrancy)
+
+        sidebarTintView.wantsLayer = true
+        sidebarTintView.layer?.backgroundColor = NSColor.clear.cgColor
+        sidebarTintView.isHidden = true
+        sidebarTintView.translatesAutoresizingMaskIntoConstraints = false
+        sidebarContainer.addSubview(sidebarTintView)
+
         NSLayoutConstraint.activate([
             vibrancy.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
             vibrancy.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
             vibrancy.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
-            vibrancy.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
+            vibrancy.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor),
+
+            sidebarTintView.topAnchor.constraint(equalTo: sidebarContainer.topAnchor),
+            sidebarTintView.leadingAnchor.constraint(equalTo: sidebarContainer.leadingAnchor),
+            sidebarTintView.trailingAnchor.constraint(equalTo: sidebarContainer.trailingAnchor),
+            sidebarTintView.bottomAnchor.constraint(equalTo: sidebarContainer.bottomAnchor)
         ])
 
         headerLabel.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
@@ -313,6 +342,16 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
+    func setTint(_ tint: ProjectTint?) {
+        if let tint = tint {
+            sidebarTintView.layer?.backgroundColor = tint.blendedColor.cgColor
+            sidebarTintView.isHidden = false
+        } else {
+            sidebarTintView.layer?.backgroundColor = NSColor.clear.cgColor
+            sidebarTintView.isHidden = true
+        }
+    }
+
     @objc private func rowClicked() {
         let row = outlineView.clickedRow
         guard row >= 0, let node = outlineView.item(atRow: row) as? FileNode else { return }
@@ -332,7 +371,22 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let row = outlineView.clickedRow
-        guard row >= 0, let node = outlineView.item(atRow: row) as? FileNode else { return }
+        let clickedNode = row >= 0 ? (outlineView.item(atRow: row) as? FileNode) : nil
+        guard let node = clickedNode ?? rootNode else { return }
+
+        let targetDirectoryURL = node.isDirectory ? node.url : node.url.deletingLastPathComponent()
+
+        let newFileItem = NSMenuItem(title: "New File...", action: #selector(newFileFromMenu(_:)), keyEquivalent: "")
+        newFileItem.target = self
+        newFileItem.representedObject = targetDirectoryURL
+        menu.addItem(newFileItem)
+
+        let newFolderItem = NSMenuItem(title: "New Folder...", action: #selector(newFolderFromMenu(_:)), keyEquivalent: "")
+        newFolderItem.target = self
+        newFolderItem.representedObject = targetDirectoryURL
+        menu.addItem(newFolderItem)
+
+        menu.addItem(.separator())
 
         let finderItem = NSMenuItem(title: "Open in Finder", action: #selector(openInFinderFromMenu(_:)), keyEquivalent: "")
         finderItem.target = self
@@ -343,6 +397,180 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         terminalItem.target = self
         terminalItem.representedObject = node
         menu.addItem(terminalItem)
+
+        if rootNode != nil {
+            menu.addItem(.separator())
+            let tintItem = NSMenuItem(title: "Project Tint Color...", action: #selector(configureTintFromMenu), keyEquivalent: "")
+            tintItem.target = self
+            menu.addItem(tintItem)
+        }
+    }
+
+    @objc private func configureTintFromMenu() {
+        onConfigureTint?()
+    }
+
+    @objc private func newFileFromMenu(_ sender: NSMenuItem) {
+        guard let directoryURL = sender.representedObject as? URL else { return }
+        promptForNewItem(isFolder: false, in: directoryURL)
+    }
+
+    @objc private func newFolderFromMenu(_ sender: NSMenuItem) {
+        guard let directoryURL = sender.representedObject as? URL else { return }
+        promptForNewItem(isFolder: true, in: directoryURL)
+    }
+
+    private func promptForNewItem(isFolder: Bool, in directoryURL: URL) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.icon = NSImage(
+            systemSymbolName: isFolder ? "folder.badge.plus" : "doc.badge.plus",
+            accessibilityDescription: isFolder ? "New Folder" : "New File"
+        )
+        alert.messageText = isFolder ? "New Folder" : "New File"
+        alert.informativeText = "Create in \"\(directoryURL.lastPathComponent)\":"
+
+        let inputField = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        inputField.placeholderString = isFolder ? "Folder name" : "File name"
+        inputField.usesSingleLineMode = true
+        inputField.lineBreakMode = .byTruncatingHead
+        alert.accessoryView = inputField
+
+        let createButton = alert.addButton(withTitle: "Create")
+        createButton.isEnabled = false
+        alert.addButton(withTitle: "Cancel")
+
+        let inputDelegate = AlertInputDelegate(submitButton: createButton)
+        inputField.delegate = inputDelegate
+        alert.layout()
+        alert.window.initialFirstResponder = inputField
+
+        if let window = outlineView.window {
+            alert.beginSheetModal(for: window) { [weak self] response in
+                withExtendedLifetime(inputDelegate) {
+                    guard response == .alertFirstButtonReturn else { return }
+                    self?.createItem(named: inputField.stringValue, isFolder: isFolder, in: directoryURL)
+                }
+            }
+            DispatchQueue.main.async {
+                alert.window.makeFirstResponder(inputField)
+            }
+        } else {
+            let response = alert.runModal()
+            withExtendedLifetime(inputDelegate) {
+                if response == .alertFirstButtonReturn {
+                    createItem(named: inputField.stringValue, isFolder: isFolder, in: directoryURL)
+                }
+            }
+        }
+    }
+
+    private func createItem(named rawName: String, isFolder: Bool, in directoryURL: URL) {
+        var trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isFolder {
+            while trimmed.hasSuffix("/") {
+                trimmed.removeLast()
+            }
+        }
+        guard !trimmed.isEmpty else { return }
+
+        if trimmed.hasPrefix("/") {
+            presentErrorAlert(
+                title: "Invalid Name",
+                message: "Please enter a relative name without a leading slash."
+            )
+            return
+        }
+
+        let components = trimmed.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        if components.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) {
+            presentErrorAlert(
+                title: "Invalid Name",
+                message: "Please enter a valid \(isFolder ? "folder" : "file") name."
+            )
+            return
+        }
+
+        var destinationURL = directoryURL.standardizedFileURL
+        for component in components {
+            destinationURL.appendPathComponent(component)
+        }
+        destinationURL = destinationURL.standardizedFileURL
+
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destinationURL.path) {
+            presentErrorAlert(
+                title: isFolder ? "Folder Already Exists" : "File Already Exists",
+                message: "\"\(trimmed)\" already exists in \"\(directoryURL.lastPathComponent)\"."
+            )
+            return
+        }
+
+        do {
+            if isFolder {
+                try fm.createDirectory(at: destinationURL, withIntermediateDirectories: true, attributes: nil)
+            } else {
+                let parentURL = destinationURL.deletingLastPathComponent()
+                try fm.createDirectory(at: parentURL, withIntermediateDirectories: true, attributes: nil)
+                if !fm.createFile(atPath: destinationURL.path, contents: Data(), attributes: nil) {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+        } catch {
+            presentErrorAlert(
+                title: isFolder ? "Could Not Create Folder" : "Could Not Create File",
+                message: error.localizedDescription
+            )
+            return
+        }
+
+        refreshFolder()
+        revealNode(at: destinationURL)
+        onDidCreateItem?()
+        if !isFolder {
+            onSelectFile?(destinationURL)
+        }
+    }
+
+    private func revealNode(at targetURL: URL) {
+        guard let root = rootNode else { return }
+        let rootComponents = root.url.standardizedFileURL.pathComponents
+        let targetComponents = targetURL.standardizedFileURL.pathComponents
+        guard targetComponents.count >= rootComponents.count,
+              Array(targetComponents.prefix(rootComponents.count)) == rootComponents else { return }
+
+        let relativeComponents = Array(targetComponents.dropFirst(rootComponents.count))
+        outlineView.expandItem(root)
+
+        var currentNode = root
+        for component in relativeComponents {
+            if currentNode.isDirectory {
+                outlineView.expandItem(currentNode)
+            }
+            guard let nextNode = currentNode.children.first(where: { $0.name == component }) else {
+                return
+            }
+            currentNode = nextNode
+        }
+
+        let row = outlineView.row(forItem: currentNode)
+        if row >= 0 {
+            outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            outlineView.scrollRowToVisible(row)
+        }
+    }
+
+    private func presentErrorAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        if let window = outlineView.window {
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        } else {
+            alert.runModal()
+        }
     }
 
     @objc private func openInFinderFromMenu(_ sender: NSMenuItem) {

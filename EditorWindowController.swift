@@ -122,6 +122,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let globalSearchPanel = GlobalSearchPanel()
     private let projectManagerPanel = ProjectManagerPanel()
     private let recentProjectsView = RecentProjectsView()
+    private let titlebarTintView = NSView()
+    private let titlebarTintAccessory = NSTitlebarAccessoryViewController()
+    private let titlebarTintBtn = HandCursorButton(
+        image: NSImage(systemSymbolName: "paintpalette", accessibilityDescription: "Project Tint Color")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)) ?? NSImage(),
+        target: nil,
+        action: nil
+    )
+    private let titlebarTintDot = TintIndicatorDotView()
+    private var tintPopover: NSPopover?
+    private var tintObserver: NSObjectProtocol?
     private var extraTerminals: [TerminalView] = []
     private weak var draggedPane: NSView?
     private var pendingHoveredRegion: TerminalDockPosition?
@@ -236,6 +247,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         titlebarVibrancy.state = .active
         titlebarVibrancy.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(titlebarVibrancy)
+
+        titlebarTintView.wantsLayer = true
+        titlebarTintView.layer?.backgroundColor = NSColor.clear.cgColor
+        titlebarTintView.isHidden = true
+        titlebarTintView.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(titlebarTintView)
+
+        setupTitlebarTintAccessory(in: window)
 
         // Configure TextView
         textView.isRichText = false
@@ -399,6 +418,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         fileTree.onOpenFolderRequested = { [weak self] in self?.openFolderDialog() }
         fileTree.onShowGlobalSearch = { [weak self] in self?.showGlobalSearch() }
         fileTree.onShowProjectManager = { [weak self] in self?.showProjectManager() }
+        fileTree.onConfigureTint = { [weak self] in self?.showProjectTintPicker() }
+        fileTree.onDidCreateItem = { [weak self] in
+            guard let self = self, let folderURL = self.currentFolderURL else { return }
+            self.quickOpenPanel.indexFolder(folderURL)
+        }
         fileTree.onDropURLs = { [weak self] urls in self?.handleIncomingURLs(urls) }
         splitView.isVertical = true
         splitView.dividerStyle = .thin
@@ -582,6 +606,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             titlebarVibrancy.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             titlebarVibrancy.bottomAnchor.constraint(equalTo: topContentAnchor),
 
+            titlebarTintView.topAnchor.constraint(equalTo: titlebarVibrancy.topAnchor),
+            titlebarTintView.leadingAnchor.constraint(equalTo: titlebarVibrancy.leadingAnchor),
+            titlebarTintView.trailingAnchor.constraint(equalTo: titlebarVibrancy.trailingAnchor),
+            titlebarTintView.bottomAnchor.constraint(equalTo: titlebarVibrancy.bottomAnchor),
+
             quickOpenPanel.topAnchor.constraint(equalTo: topContentAnchor, constant: 12),
             quickOpenPanel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             quickOpenWidth,
@@ -621,12 +650,29 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         applyBottomBarVisibility()
         splitView.adjustSubviews()
         redistributeRightSplit()
+        applyProjectTint()
         updateChrome()
         setupOverlayEventMonitor()
+        tintObserver = NotificationCenter.default.addObserver(
+            forName: ProjectTintStore.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self = self, let folder = self.currentFolderURL else { return }
+            if let path = note.userInfo?["path"] as? String,
+               path != folder.standardizedFileURL.path {
+                return
+            }
+            self.applyProjectTint()
+        }
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        if let tintObserver = tintObserver {
+            NotificationCenter.default.removeObserver(tintObserver)
+        }
+        ProjectTintColorPanelCoordinator.shared.detach(owner: self)
         if let monitor = overlayEventMonitor {
             NSEvent.removeMonitor(monitor)
         }
@@ -692,6 +738,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     // MARK: - Lifecycle Cleanup
     func prepareForClose() {
+        tintPopover?.close()
+        tintPopover = nil
+        ProjectTintColorPanelCoordinator.shared.detach(owner: self)
         if let monitor = overlayEventMonitor {
             NSEvent.removeMonitor(monitor)
             overlayEventMonitor = nil
@@ -750,6 +799,94 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             return
         }
         projectManagerPanel.openManager(currentFolder: currentFolderURL)
+    }
+
+    private func setupTitlebarTintAccessory(in window: NSWindow) {
+        let accessoryContainer = NSView(frame: NSRect(x: 0, y: 0, width: 34, height: 28))
+
+        titlebarTintBtn.applyLiquidGlassStyle(controlSize: .small, fontSize: 11, fixedHeight: 22, circular: true)
+        titlebarTintBtn.imagePosition = .imageOnly
+        titlebarTintBtn.toolTip = "Project Tint Color"
+        titlebarTintBtn.target = self
+        titlebarTintBtn.action = #selector(titlebarTintButtonClicked)
+        titlebarTintBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        titlebarTintDot.wantsLayer = true
+        titlebarTintDot.layer?.cornerRadius = 3.5
+        titlebarTintDot.layer?.borderWidth = 0.75
+        titlebarTintDot.layer?.borderColor = NSColor(white: 1.0, alpha: 0.75).cgColor
+        titlebarTintDot.isHidden = true
+        titlebarTintDot.translatesAutoresizingMaskIntoConstraints = false
+
+        accessoryContainer.addSubview(titlebarTintBtn)
+        accessoryContainer.addSubview(titlebarTintDot)
+
+        NSLayoutConstraint.activate([
+            titlebarTintBtn.centerYAnchor.constraint(equalTo: accessoryContainer.centerYAnchor),
+            titlebarTintBtn.trailingAnchor.constraint(equalTo: accessoryContainer.trailingAnchor, constant: -10),
+            titlebarTintBtn.leadingAnchor.constraint(greaterThanOrEqualTo: accessoryContainer.leadingAnchor, constant: 2),
+
+            titlebarTintDot.widthAnchor.constraint(equalToConstant: 7),
+            titlebarTintDot.heightAnchor.constraint(equalToConstant: 7),
+            titlebarTintDot.trailingAnchor.constraint(equalTo: titlebarTintBtn.trailingAnchor, constant: 1),
+            titlebarTintDot.bottomAnchor.constraint(equalTo: titlebarTintBtn.bottomAnchor, constant: 1)
+        ])
+
+        titlebarTintAccessory.view = accessoryContainer
+        titlebarTintAccessory.layoutAttribute = .right
+        titlebarTintAccessory.isHidden = true
+        window.addTitlebarAccessoryViewController(titlebarTintAccessory)
+    }
+
+    @objc private func titlebarTintButtonClicked() {
+        showProjectTintPicker()
+    }
+
+    func showProjectTintPicker() {
+        guard let folderURL = currentFolderURL else { return }
+        if !quickOpenPanel.isHidden { quickOpenPanel.closePalette() }
+        if !globalSearchPanel.isHidden { globalSearchPanel.closePanel() }
+        if !projectManagerPanel.isHidden { projectManagerPanel.closeManager() }
+
+        if let popover = tintPopover, popover.isShown {
+            popover.close()
+            return
+        }
+
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = ProjectTintPopoverController(
+            folderURL: folderURL,
+            colorPanelOwner: self
+        )
+        tintPopover = popover
+
+        if !titlebarTintAccessory.isHidden, titlebarTintBtn.window != nil {
+            popover.show(relativeTo: titlebarTintBtn.bounds, of: titlebarTintBtn, preferredEdge: .minY)
+        } else if !fileTree.containerView.isHidden {
+            popover.show(relativeTo: fileTree.containerView.bounds, of: fileTree.containerView, preferredEdge: .maxX)
+        } else if let contentView = window?.contentView {
+            let anchor = NSRect(x: contentView.bounds.midX - 1, y: contentView.bounds.maxY - 2, width: 2, height: 2)
+            popover.show(relativeTo: anchor, of: contentView, preferredEdge: .minY)
+        }
+    }
+
+    private func applyProjectTint() {
+        let hasFolder = (currentFolderURL != nil)
+        titlebarTintAccessory.isHidden = !hasFolder
+
+        let tint = ProjectTintStore.shared.tint(for: currentFolderURL)
+        if let tint = tint {
+            titlebarTintView.layer?.backgroundColor = tint.blendedColor.cgColor
+            titlebarTintView.isHidden = false
+            titlebarTintDot.layer?.backgroundColor = tint.baseColor.cgColor
+            titlebarTintDot.isHidden = false
+        } else {
+            titlebarTintView.layer?.backgroundColor = NSColor.clear.cgColor
+            titlebarTintView.isHidden = true
+            titlebarTintDot.isHidden = true
+        }
+        fileTree.setTint(tint)
     }
 
     private func enterWorkspaceIfNeeded() {
@@ -1002,6 +1139,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let standardized = url.standardizedFileURL
         let isSwitchingFolder = (currentFolderURL != nil && currentFolderURL != standardized)
         if isSwitchingFolder {
+            tintPopover?.close()
+            ProjectTintColorPanelCoordinator.shared.detach(owner: self)
             autoSaveWorkItem?.cancel()
             performAutoSave()
             currentFileURL = nil
@@ -1027,6 +1166,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         if !terminalView.isHidden && !startedFromWelcome {
             terminalView.setWorkingDirectory(standardized)
         }
+        applyProjectTint()
         updateChrome()
     }
 

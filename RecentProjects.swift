@@ -108,6 +108,7 @@ final class RecentProjectsStore {
 final class ProjectRowView: NSTableCellView {
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
+    private let tintDot = NSView()
     private let pathLabel = NSTextField(labelWithString: "")
     private let currentBadge = NSTextField(labelWithString: "Current")
     private let newWindowBtn = HandCursorButton(
@@ -150,6 +151,13 @@ final class ProjectRowView: NSTableCellView {
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        tintDot.wantsLayer = true
+        tintDot.layer?.cornerRadius = 4
+        tintDot.layer?.borderWidth = 0.75
+        tintDot.layer?.borderColor = NSColor(white: 1.0, alpha: 0.35).cgColor
+        tintDot.isHidden = true
+        tintDot.translatesAutoresizingMaskIntoConstraints = false
+
         pathLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
         pathLabel.textColor = .secondaryLabelColor
         pathLabel.lineBreakMode = .byTruncatingMiddle
@@ -179,6 +187,7 @@ final class ProjectRowView: NSTableCellView {
 
         addSubview(iconView)
         addSubview(nameLabel)
+        addSubview(tintDot)
         addSubview(pathLabel)
         addSubview(currentBadge)
         addSubview(newWindowBtn)
@@ -192,7 +201,12 @@ final class ProjectRowView: NSTableCellView {
 
             nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: currentBadge.leadingAnchor, constant: -8),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: currentBadge.leadingAnchor, constant: -22),
+
+            tintDot.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: 6),
+            tintDot.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
+            tintDot.widthAnchor.constraint(equalToConstant: 8),
+            tintDot.heightAnchor.constraint(equalToConstant: 8),
 
             pathLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
             pathLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
@@ -224,6 +238,12 @@ final class ProjectRowView: NSTableCellView {
         nameLabel.stringValue = project.name
         nameLabel.textColor = available ? .white : Theme.comment
         pathLabel.stringValue = available ? project.displayPath : "\(project.displayPath) (Missing)"
+        if let tint = ProjectTintStore.shared.tint(for: project.url) {
+            tintDot.layer?.backgroundColor = tint.baseColor.cgColor
+            tintDot.isHidden = false
+        } else {
+            tintDot.isHidden = true
+        }
         currentBadge.isHidden = !isCurrent
         updateHoverAppearance()
     }
@@ -291,6 +311,7 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
     private let clearBtn = HandCursorButton(title: "Clear", target: nil, action: nil)
     private var projects: [RecentProject] = []
     private var observer: NSObjectProtocol?
+    private var tintObserver: NSObjectProtocol?
 
     var onOpenProject: ((URL) -> Void)?
     var onOpenInNewWindow: ((URL) -> Void)?
@@ -313,12 +334,20 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         ) { [weak self] _ in
             self?.reloadProjects()
         }
+        tintObserver = NotificationCenter.default.addObserver(
+            forName: ProjectTintStore.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.tableView.reloadData()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     deinit {
         if let obs = observer { NotificationCenter.default.removeObserver(obs) }
+        if let tintObs = tintObserver { NotificationCenter.default.removeObserver(tintObs) }
     }
 
     private func setupUI() {
@@ -842,6 +871,7 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
     var onClose: (() -> Void)?
 
     private var observer: NSObjectProtocol?
+    private var tintObserver: NSObjectProtocol?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -861,12 +891,21 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
             guard let self = self, !self.isHidden else { return }
             self.reloadAndFilter()
         }
+        tintObserver = NotificationCenter.default.addObserver(
+            forName: ProjectTintStore.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self, !self.isHidden else { return }
+            self.tableView.reloadData()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     deinit {
         if let obs = observer { NotificationCenter.default.removeObserver(obs) }
+        if let tintObs = tintObserver { NotificationCenter.default.removeObserver(tintObs) }
     }
 
     private func setupUI() {

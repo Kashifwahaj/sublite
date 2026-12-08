@@ -316,6 +316,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         wrapItem.keyEquivalentModifierMask = [.option]
         viewMenu.addItem(wrapItem)
         viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "Project Tint Color...", action: #selector(showProjectTintPicker), keyEquivalent: "")
+        viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn), keyEquivalent: "+")
         let zoomInEq = NSMenuItem(title: "Zoom In", action: #selector(zoomIn), keyEquivalent: "=")
         zoomInEq.isHidden = true
@@ -424,6 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func toggleTerminal() { activeEditorController?.toggleTerminal() }
     @objc private func voiceDictate() { activeEditorController?.triggerVoiceDictate() }
     @objc private func toggleWordWrap() { activeEditorController?.toggleWordWrap() }
+    @objc private func showProjectTintPicker() { activeEditorController?.showProjectTintPicker() }
     @objc private func zoomIn() { activeEditorController?.zoomIn() }
     @objc private func zoomOut() { activeEditorController?.zoomOut() }
     @objc private func resetZoom() { activeEditorController?.resetZoom() }
@@ -499,6 +502,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else if menuItem.action == #selector(toggleBottomBar) {
             let hidden = activeEditorController?.isBottomBarHidden ?? false
             menuItem.title = hidden ? "Show Bottom Bar" : "Hide Bottom Bar"
+        } else if menuItem.action == #selector(showProjectTintPicker) {
+            return activeEditorController?.hasOpenFolder ?? false
         }
         return true
     }

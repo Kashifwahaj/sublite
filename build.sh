@@ -19,6 +19,7 @@ swiftc -O -swift-version 5 \
     MarkdownPreviewView.swift \
     QuickOpenPanel.swift \
     GlobalSearchPanel.swift \
+    ProjectTint.swift \
     RecentProjects.swift \
     TerminalView.swift \
     EditorWindowController.swift \

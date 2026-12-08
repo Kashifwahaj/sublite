@@ -35,7 +35,8 @@ Built directly on `AppKit`, `WebKit`, and POSIX PTYs (`forkpty`) in pure Swift. 
 - **Large-File Scroll Highlighting** — Viewport-aware syntax highlighting for large files (`>100K` chars) paired with an `O(log N)` cached line-number gutter.
 - **Live Markdown Preview** — Side-by-side `WebKit` preview with scroll-preserving live updates, tables, task lists, strikethrough, multi-line blockquotes, and clickable external links.
 - **Global Search (`⇧⌘F`) & Quick Open (`⌘P`)** — Folder-wide text search with Match Case and highlighted previews, plus subsequence fuzzy Quick Open with recent-file prioritization.
-- **Explorer Sidebar (`⌘B`) & Project Manager (`⌥⌘P`)** — Dotfile visibility, drag-and-drop, **Open in Finder** / **Open in Terminal** context menu, Recent Projects persistence, and Dock menu integration.
+- **Per-Project Titlebar & Sidebar Tint** — Assign each project a custom translucent tint color and blend intensity (`4%–35%`) across the titlebar and Explorer sidebar via the titlebar palette button, **View → Project Tint Color…**, or sidebar context menu—choose from 8 presets or the macOS color panel, with matching tint indicators in Recent Projects and Project Manager.
+- **Explorer Sidebar (`⌘B`) & Project Manager (`⌥⌘P`)** — Create **New File…** and **New Folder…** (including nested relative paths with auto-reveal and Quick Open re-indexing), dotfile visibility, drag-and-drop, **Open in Finder** / **Open in Terminal** / **Project Tint Color…** context menu, Recent Projects persistence, and Dock menu integration.
 - **Find & Replace (`⌘F` / `⌥⌘F`)** — Inline bar with match highlighting and case-sensitivity toggle.
 - **Auto-Save, Word Wrap (`⌥Z`), Zoom & Reload (`⇧⌘R`)** — Independent editor/terminal/sidebar font zoom (`⌘+` / `⌘-` / `⌘0`) and session-preserving app reload.
 
@@ -105,6 +106,7 @@ chmod +x ship.sh
 ├── SyntaxHighlighter.swift      # Language detection & syntax highlighting
 ├── MarkdownPreviewView.swift    # WebKit-based live Markdown preview
 ├── TerminalView.swift           # POSIX PTY (forkpty) terminal & ANSI parser
+├── ProjectTint.swift            # Per-project titlebar/sidebar tint store & popover picker
 ├── RecentProjects.swift         # Recent projects store, Project Manager & Command Setup UI
 ├── build.sh                     # Compiles & ad-hoc signs SubLite.app
 ├── ship.sh                      # Packages SubLite.dmg and SubLite.zip
