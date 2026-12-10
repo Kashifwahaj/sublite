@@ -93,6 +93,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var pathLabelTrailingToSidebarConstraint: NSLayoutConstraint!
     private var encodingTrailingToTintConstraint: NSLayoutConstraint!
     private var encodingTrailingToHideBtnConstraint: NSLayoutConstraint!
+    private let leftStatusStack = NSStackView()
+    private let gitBranchView = NSStackView()
+    private let gitBranchIcon = NSImageView()
+    private let gitBranchLabel = NSTextField(labelWithString: "")
     private let hideBottomBarBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Hide Bottom Bar")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)) ?? NSImage(),
@@ -211,6 +215,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var scrollHighlightWorkItem: DispatchWorkItem?
     private var highlightedLargeFileRange: NSRange?
     private var previewUpdateWorkItem: DispatchWorkItem?
+    private var gitBranchRefreshWorkItem: DispatchWorkItem?
+    private var watchedGitDirURL: URL?
+    private var gitDirWatcher: DispatchSourceFileSystemObject?
+    private var windowActiveObserver: NSObjectProtocol?
     private var searchMatches: [NSRange] = []
     private var currentMatchIndex = -1
     private var findBarHeightConstraint: NSLayoutConstraint!
@@ -455,13 +463,42 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         statusBar.layer?.backgroundColor = Theme.statusBg.cgColor
         statusBar.translatesAutoresizingMaskIntoConstraints = false
 
-        for lbl in [pathLabel, cursorLabel, encodingLabel] {
+        for lbl in [cursorLabel, encodingLabel] {
             lbl.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
             lbl.textColor = NSColor(white: 0.78, alpha: 1.0)
             lbl.translatesAutoresizingMaskIntoConstraints = false
             statusBar.addSubview(lbl)
         }
+        pathLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        pathLabel.textColor = NSColor(white: 0.78, alpha: 1.0)
         pathLabel.lineBreakMode = .byTruncatingMiddle
+        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        gitBranchIcon.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: "Git Branch")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+        gitBranchIcon.contentTintColor = NSColor(white: 0.72, alpha: 1.0)
+        gitBranchIcon.setContentHuggingPriority(.required, for: .horizontal)
+        gitBranchIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        gitBranchLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        gitBranchLabel.textColor = NSColor(white: 0.78, alpha: 1.0)
+        gitBranchLabel.lineBreakMode = .byTruncatingTail
+        gitBranchLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+
+        gitBranchView.orientation = .horizontal
+        gitBranchView.alignment = .centerY
+        gitBranchView.spacing = 4
+        gitBranchView.addArrangedSubview(gitBranchIcon)
+        gitBranchView.addArrangedSubview(gitBranchLabel)
+        gitBranchView.isHidden = true
+
+        leftStatusStack.orientation = .horizontal
+        leftStatusStack.alignment = .centerY
+        leftStatusStack.spacing = 10
+        leftStatusStack.translatesAutoresizingMaskIntoConstraints = false
+        leftStatusStack.addArrangedSubview(pathLabel)
+        leftStatusStack.addArrangedSubview(gitBranchView)
+        statusBar.addSubview(leftStatusStack)
 
         for btn in [previewBtn, sidebarSideBtn, wrapBtn, editorBtn, terminalBtn, terminalDockBtn] {
             btn.isBordered = false
@@ -517,15 +554,16 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         projectTintDot.translatesAutoresizingMaskIntoConstraints = false
         statusBar.addSubview(projectTintDot)
 
-        pathLabelTrailingToPreviewConstraint = pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: previewBtn.leadingAnchor, constant: -12)
-        pathLabelTrailingToSidebarConstraint = pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: sidebarSideBtn.leadingAnchor, constant: -12)
+        pathLabelTrailingToPreviewConstraint = leftStatusStack.trailingAnchor.constraint(lessThanOrEqualTo: previewBtn.leadingAnchor, constant: -12)
+        pathLabelTrailingToSidebarConstraint = leftStatusStack.trailingAnchor.constraint(lessThanOrEqualTo: sidebarSideBtn.leadingAnchor, constant: -12)
         encodingTrailingToTintConstraint = encodingLabel.trailingAnchor.constraint(equalTo: projectTintBtn.leadingAnchor, constant: -8)
         encodingTrailingToHideBtnConstraint = encodingLabel.trailingAnchor.constraint(equalTo: hideBottomBarBtn.leadingAnchor, constant: -8)
 
         NSLayoutConstraint.activate([
-            pathLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
-            pathLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            leftStatusStack.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
+            leftStatusStack.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
             pathLabelTrailingToSidebarConstraint,
+            gitBranchLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
 
             hideBottomBarBtn.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -8),
             hideBottomBarBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
@@ -713,12 +751,23 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             }
             self.applyProjectTint()
         }
+        windowActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeMainNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            self?.updateGitBranch()
+        }
     }
 
     deinit {
+        stopWatchingGitDir()
         NotificationCenter.default.removeObserver(self)
         if let tintObserver = tintObserver {
             NotificationCenter.default.removeObserver(tintObserver)
+        }
+        if let windowActiveObserver = windowActiveObserver {
+            NotificationCenter.default.removeObserver(windowActiveObserver)
         }
         ProjectTintColorPanelCoordinator.shared.detach(owner: self)
         if let monitor = overlayEventMonitor {
@@ -1912,6 +1961,129 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         updateTopOpenButtons()
         updateCursorPosition()
+        updateGitBranch()
+    }
+
+    private struct GitRepoInfo {
+        let gitDirURL: URL
+        let branchName: String
+        let isDetached: Bool
+    }
+
+    private func resolveGitInfo(for directoryURL: URL) -> GitRepoInfo? {
+        let fm = FileManager.default
+        var dir = directoryURL.standardizedFileURL
+        while true {
+            let dotGitURL = dir.appendingPathComponent(".git")
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: dotGitURL.path, isDirectory: &isDirectory) {
+                let gitDir: URL?
+                if isDirectory.boolValue {
+                    gitDir = dotGitURL
+                } else if let content = try? String(contentsOf: dotGitURL, encoding: .utf8) {
+                    let line = content
+                        .components(separatedBy: .newlines)
+                        .first { $0.trimmingCharacters(in: .whitespaces).hasPrefix("gitdir:") }
+                    if let rawPath = line?.split(separator: ":", maxSplits: 1).last?
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                       !rawPath.isEmpty {
+                        if rawPath.hasPrefix("/") {
+                            gitDir = URL(fileURLWithPath: rawPath).standardizedFileURL
+                        } else {
+                            gitDir = dir.appendingPathComponent(rawPath).standardizedFileURL
+                        }
+                    } else {
+                        gitDir = nil
+                    }
+                } else {
+                    gitDir = nil
+                }
+
+                if let gitDir = gitDir,
+                   let headContent = try? String(contentsOf: gitDir.appendingPathComponent("HEAD"), encoding: .utf8) {
+                    let trimmed = headContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.hasPrefix("ref: ") {
+                        let ref = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let branch = ref.hasPrefix("refs/heads/")
+                            ? String(ref.dropFirst("refs/heads/".count))
+                            : (ref as NSString).lastPathComponent
+                        if !branch.isEmpty {
+                            return GitRepoInfo(gitDirURL: gitDir, branchName: branch, isDetached: false)
+                        }
+                    } else if !trimmed.isEmpty {
+                        let shortSHA = String(trimmed.prefix(7))
+                        return GitRepoInfo(gitDirURL: gitDir, branchName: shortSHA, isDetached: true)
+                    }
+                }
+                return nil
+            }
+
+            let parent = dir.deletingLastPathComponent()
+            if parent.path == dir.path {
+                return nil
+            }
+            dir = parent
+        }
+    }
+
+    private func startWatchingGitDir(_ gitDirURL: URL?) {
+        if watchedGitDirURL == gitDirURL, gitDirWatcher != nil {
+            return
+        }
+        stopWatchingGitDir()
+        guard let gitDirURL = gitDirURL else { return }
+
+        let fd = open(gitDirURL.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        watchedGitDirURL = gitDirURL
+
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .rename, .delete],
+            queue: .main
+        )
+        source.setEventHandler { [weak self] in
+            self?.scheduleGitBranchRefresh()
+        }
+        source.setCancelHandler {
+            Darwin.close(fd)
+        }
+        gitDirWatcher = source
+        source.resume()
+    }
+
+    private func stopWatchingGitDir() {
+        gitBranchRefreshWorkItem?.cancel()
+        gitBranchRefreshWorkItem = nil
+        gitDirWatcher?.cancel()
+        gitDirWatcher = nil
+        watchedGitDirURL = nil
+    }
+
+    private func scheduleGitBranchRefresh() {
+        gitBranchRefreshWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.updateGitBranch()
+        }
+        gitBranchRefreshWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
+    }
+
+    private func updateGitBranch() {
+        let targetDir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
+        if let targetDir = targetDir, let info = resolveGitInfo(for: targetDir) {
+            gitBranchLabel.stringValue = info.branchName
+            gitBranchView.toolTip = info.isDetached
+                ? "Detached HEAD at \(info.branchName)"
+                : "Git Branch: \(info.branchName)"
+            gitBranchView.isHidden = false
+            startWatchingGitDir(info.gitDirURL)
+        } else {
+            gitBranchLabel.stringValue = ""
+            gitBranchView.toolTip = nil
+            gitBranchView.isHidden = true
+            stopWatchingGitDir()
+        }
     }
 
     private func updateTopOpenButtons() {
