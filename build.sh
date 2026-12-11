@@ -24,6 +24,7 @@ swiftc -O -swift-version 5 \
     RecentProjects.swift \
     AppUpdater.swift \
     TerminalView.swift \
+    WebViewPane.swift \
     EditorWindowController.swift \
     main.swift \
     -framework AppKit \

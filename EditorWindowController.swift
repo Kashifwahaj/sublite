@@ -54,15 +54,52 @@ final class EditorTextView: NSTextView {
         return hit === self || hit.isDescendant(of: self)
     }
 
+    private func linkURL(at event: NSEvent) -> URL? {
+        guard let layoutManager = layoutManager, let textContainer = textContainer else { return nil }
+        let localPoint = convert(event.locationInWindow, from: nil)
+        let origin = textContainerOrigin
+        let containerPoint = NSPoint(x: localPoint.x - origin.x, y: localPoint.y - origin.y)
+        let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: textContainer)
+        guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
+        let glyphRect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: textContainer)
+        guard glyphRect.contains(containerPoint) else { return nil }
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        return LinkDetector.link(atUTF16Index: charIndex, in: string)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        if let url = linkURL(at: event) {
+            LinkDetector.prependLinkMenuItems(for: url, to: menu)
+        }
+        return menu
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command), let url = linkURL(at: event) {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
     override func cursorUpdate(with event: NSEvent) {
         if isEventOverSelf(event) {
-            super.cursorUpdate(with: event)
+            if event.modifierFlags.contains(.command), linkURL(at: event) != nil {
+                NSCursor.pointingHand.set()
+            } else {
+                super.cursorUpdate(with: event)
+            }
         }
     }
 
     override func mouseMoved(with event: NSEvent) {
         if isEventOverSelf(event) {
-            super.mouseMoved(with: event)
+            if event.modifierFlags.contains(.command), linkURL(at: event) != nil {
+                NSCursor.pointingHand.set()
+            } else {
+                super.mouseMoved(with: event)
+            }
         }
     }
 }
@@ -108,6 +145,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let langPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let encodingLabel = NSTextField(labelWithString: "|  UTF-8")
     private let previewBtn = HandCursorButton(title: "Preview", target: nil, action: nil)
+    private let webViewBtn = HandCursorButton(title: "WebView", target: nil, action: nil)
     private let terminalBtn = HandCursorButton(title: "Terminal", target: nil, action: nil)
     private let editorBtn = HandCursorButton(title: "Editor", target: nil, action: nil)
     private let editorCloseBtn = HandCursorButton(
@@ -139,6 +177,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var tintPopover: NSPopover?
     private var tintObserver: NSObjectProtocol?
     private var extraTerminals: [TerminalView] = []
+    private var webViewPanes: [WebViewPane] = []
     private weak var draggedPane: NSView?
     private var pendingHoveredRegion: TerminalDockPosition?
     private static let wordWrapKey = "SubLite.WordWrapEnabled"
@@ -500,7 +539,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         leftStatusStack.addArrangedSubview(gitBranchView)
         statusBar.addSubview(leftStatusStack)
 
-        for btn in [previewBtn, sidebarSideBtn, wrapBtn, editorBtn, terminalBtn, terminalDockBtn] {
+        for btn in [previewBtn, sidebarSideBtn, wrapBtn, editorBtn, webViewBtn, terminalBtn, terminalDockBtn] {
             btn.isBordered = false
             btn.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
             btn.contentTintColor = NSColor(white: 0.78, alpha: 1.0)
@@ -512,6 +551,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         sidebarSideBtn.action = #selector(sidebarSideButtonClicked)
         wrapBtn.action = #selector(wordWrapButtonClicked)
         editorBtn.action = #selector(editorButtonClicked)
+        webViewBtn.action = #selector(webViewButtonClicked)
+        webViewBtn.onRightClick = { [weak self] in self?.addWebViewPane() }
+        webViewBtn.toolTip = "Toggle WebView (Right-click to launch another)"
         terminalBtn.action = #selector(terminalButtonClicked)
         terminalDockBtn.action = #selector(terminalDockButtonClicked)
 
@@ -595,7 +637,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             terminalBtn.trailingAnchor.constraint(equalTo: terminalDockBtn.leadingAnchor, constant: -10),
             terminalBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
-            editorBtn.trailingAnchor.constraint(equalTo: terminalBtn.leadingAnchor, constant: -10),
+            webViewBtn.trailingAnchor.constraint(equalTo: terminalBtn.leadingAnchor, constant: -10),
+            webViewBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+
+            editorBtn.trailingAnchor.constraint(equalTo: webViewBtn.leadingAnchor, constant: -10),
             editorBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
             sidebarSideBtn.trailingAnchor.constraint(equalTo: wrapBtn.leadingAnchor, constant: -12),
@@ -847,6 +892,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         terminalView.stopAllSessions()
         for t in extraTerminals {
             t.stopAllSessions()
+        }
+        for pane in webViewPanes {
+            pane.cleanup()
         }
     }
 
@@ -1523,6 +1571,66 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         pane.focusTerminal()
     }
 
+    @objc private func webViewButtonClicked() {
+        if webViewPanes.isEmpty {
+            addWebViewPane()
+        } else {
+            closeAllWebViewPanes()
+        }
+    }
+
+    func addWebViewPane(urlString: String? = nil) {
+        if !recentProjectsView.isHidden {
+            recentProjectsView.isHidden = true
+        }
+        let pane = WebViewPane()
+        pane.onClose = { [weak self, weak pane] in
+            guard let self = self, let pane = pane else { return }
+            pane.cleanup()
+            self.rightSplitView.removeArrangedSubview(pane)
+            pane.removeFromSuperview()
+            self.webViewPanes.removeAll { $0 === pane }
+            if self.editorPreviewSplitView.isHidden && self.terminalView.isHidden && self.extraTerminals.isEmpty && self.webViewPanes.isEmpty {
+                self.editorPreviewSplitView.isHidden = false
+            }
+            self.redistributeRightSplit()
+            self.updateChrome()
+        }
+        pane.onSplitPane = { [weak self] in self?.addWebViewPane() }
+        pane.onDragMoved = { [weak self, weak pane] event in
+            guard let self = self, let pane = pane else { return }
+            self.updateDropPreview(for: event, pane: pane)
+        }
+        pane.onDragEnded = { [weak self] _ in
+            self?.commitDropPreview()
+        }
+        webViewPanes.append(pane)
+        rightSplitView.addArrangedSubview(pane)
+        rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: rightSplitView.arrangedSubviews.count - 1)
+        redistributeRightSplit()
+        updateChrome()
+        if let urlString = urlString {
+            pane.loadURLString(urlString)
+            pane.focusWebView()
+        } else {
+            pane.focusURLBar()
+        }
+    }
+
+    private func closeAllWebViewPanes() {
+        for pane in webViewPanes {
+            pane.cleanup()
+            rightSplitView.removeArrangedSubview(pane)
+            pane.removeFromSuperview()
+        }
+        webViewPanes.removeAll()
+        if editorPreviewSplitView.isHidden && terminalView.isHidden && extraTerminals.isEmpty {
+            editorPreviewSplitView.isHidden = false
+        }
+        redistributeRightSplit()
+        updateChrome()
+    }
+
     private func redistributeRightSplit() {
         refreshRightSplitLayout()
         let visible = rightSplitView.arrangedSubviews.filter { !$0.isHidden }
@@ -1544,8 +1652,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let terminalFirst = (position == .left || position == .top)
         let allTerms: [NSView] = [terminalView] + extraTerminals
         let ordered: [NSView] = terminalFirst
-            ? (allTerms + [editorPreviewSplitView])
-            : ([editorPreviewSplitView] + allTerms)
+            ? (allTerms + [editorPreviewSplitView] + webViewPanes)
+            : ([editorPreviewSplitView] + allTerms + webViewPanes)
 
         for v in rightSplitView.arrangedSubviews {
             rightSplitView.removeArrangedSubview(v)
@@ -1557,9 +1665,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         terminalDockBtn.title = "Term: \(position.rawValue)"
 
-        if !terminalView.isHidden || !extraTerminals.isEmpty {
+        if !terminalView.isHidden || !extraTerminals.isEmpty || !webViewPanes.isEmpty {
             redistributeRightSplit()
-            terminalView.focusTerminal()
+            if !terminalView.isHidden {
+                terminalView.focusTerminal()
+            }
         } else {
             refreshRightSplitLayout()
         }
@@ -1757,6 +1867,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     private enum FocusedArea {
         case terminal(TerminalView)
+        case webView(WebViewPane)
         case sidebar
         case editor
     }
@@ -1766,6 +1877,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             for term in [terminalView] + extraTerminals {
                 if !term.isHidden, responderView.isDescendant(of: term) {
                     return .terminal(term)
+                }
+            }
+            for pane in webViewPanes {
+                if !pane.isHidden, responderView.isDescendant(of: pane) {
+                    return .webView(pane)
                 }
             }
             if !fileTree.containerView.isHidden, responderView.isDescendant(of: fileTree.containerView) {
@@ -1779,6 +1895,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         switch focusedArea() {
         case .terminal(let term):
             term.zoomIn()
+        case .webView(let pane):
+            pane.zoomIn()
         case .sidebar:
             fileTree.zoomIn()
         case .editor:
@@ -1790,6 +1908,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         switch focusedArea() {
         case .terminal(let term):
             term.zoomOut()
+        case .webView(let pane):
+            pane.zoomOut()
         case .sidebar:
             fileTree.zoomOut()
         case .editor:
@@ -1801,6 +1921,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         switch focusedArea() {
         case .terminal(let term):
             term.resetZoom()
+        case .webView(let pane):
+            pane.resetZoom()
         case .sidebar:
             fileTree.resetZoom()
         case .editor:
@@ -1962,6 +2084,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         updateTopOpenButtons()
         updateCursorPosition()
         updateGitBranch()
+        webViewBtn.contentTintColor = webViewPanes.isEmpty
+            ? NSColor(white: 0.78, alpha: 1.0)
+            : NSColor(hex: 0x61AFEF)
     }
 
     private struct GitRepoInfo {

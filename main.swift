@@ -317,6 +317,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         bottomBarItem.keyEquivalentModifierMask = [.command, .option]
         viewMenu.addItem(bottomBarItem)
         viewMenu.addItem(withTitle: "Toggle Terminal", action: #selector(toggleTerminal), keyEquivalent: "j")
+        let newWebViewItem = NSMenuItem(title: "New WebView", action: #selector(newWebView), keyEquivalent: "w")
+        newWebViewItem.keyEquivalentModifierMask = [.command, .option]
+        viewMenu.addItem(newWebViewItem)
         let voiceDictateItem = NSMenuItem(title: "Voice Dictate in Terminal", action: #selector(voiceDictate), keyEquivalent: "V")
         voiceDictateItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(voiceDictateItem)
@@ -451,6 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func toggleSidebar() { activeEditorController?.toggleSidebar() }
     @objc private func toggleBottomBar() { activeEditorController?.toggleBottomBar() }
     @objc private func toggleTerminal() { activeEditorController?.toggleTerminal() }
+    @objc private func newWebView() { activeEditorController?.addWebViewPane() }
     @objc private func voiceDictate() { activeEditorController?.triggerVoiceDictate() }
     @objc private func toggleWordWrap() { activeEditorController?.toggleWordWrap() }
     @objc private func showProjectTintPicker() { activeEditorController?.showProjectTintPicker() }

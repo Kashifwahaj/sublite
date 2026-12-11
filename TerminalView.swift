@@ -215,6 +215,10 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if event.modifierFlags.contains(.command), let url = linkURL(at: event) {
+            NSWorkspace.shared.open(url)
+            return
+        }
         let pt = convert(event.locationInWindow, from: nil)
         dragOrigin = cellAt(point: pt)
         if selStart != nil || selEnd != nil {
@@ -243,6 +247,53 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
         let c = max(0, min(cols - 1, Int((point.x - padX) / cellWidth)))
         let r = max(0, min(rows - 1, Int((point.y - padY) / cellHeight)))
         return (r, c)
+    }
+
+    private func rowString(at row: Int) -> String? {
+        guard let rowCells = visibleRow(row) else { return nil }
+        let limit = min(cols, rowCells.count)
+        guard limit > 0 else { return nil }
+        return String(rowCells[0..<limit].map { $0.ch })
+    }
+
+    private func linkURL(at event: NSEvent) -> URL? {
+        let pt = convert(event.locationInWindow, from: nil)
+        guard pt.x >= padX, pt.y >= padY else { return nil }
+        let c = Int((pt.x - padX) / cellWidth)
+        let r = Int((pt.y - padY) / cellHeight)
+        guard r >= 0, r < rows, c >= 0, c < cols, let line = rowString(at: r) else { return nil }
+        return LinkDetector.link(atCharOffset: c, in: line)
+    }
+
+    @objc private func menuCopy(_ sender: Any?) { copySelection() }
+    @objc private func menuPaste(_ sender: Any?) { pasteToPTY() }
+    @objc private func menuSelectAll(_ sender: Any?) { selectAllVisible() }
+    @objc private func menuClear(_ sender: Any?) { onClear?() }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        if let a = selStart, let b = selEnd, a.row != b.row || a.col != b.col {
+            let copyItem = NSMenuItem(title: "Copy", action: #selector(menuCopy(_:)), keyEquivalent: "")
+            copyItem.target = self
+            menu.addItem(copyItem)
+        }
+        let pasteItem = NSMenuItem(title: "Paste", action: #selector(menuPaste(_:)), keyEquivalent: "")
+        pasteItem.target = self
+        menu.addItem(pasteItem)
+
+        let selectAllItem = NSMenuItem(title: "Select All", action: #selector(menuSelectAll(_:)), keyEquivalent: "")
+        selectAllItem.target = self
+        menu.addItem(selectAllItem)
+
+        menu.addItem(NSMenuItem.separator())
+        let clearItem = NSMenuItem(title: "Clear", action: #selector(menuClear(_:)), keyEquivalent: "")
+        clearItem.target = self
+        menu.addItem(clearItem)
+
+        if let url = linkURL(at: event) {
+            LinkDetector.prependLinkMenuItems(for: url, to: menu)
+        }
+        return menu
     }
 
     private var isTabPressed = false
@@ -878,6 +929,26 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
                     .foregroundColor: cell.fg
                 ]
                 (run as NSString).draw(at: NSPoint(x: padX + CGFloat(runStart) * cellWidth, y: y), withAttributes: attrs)
+            }
+
+            // Visual underline for recognized HTTP/HTTPS links
+            if lastNonSpace >= 0 {
+                let rowStr = String(rowCells[0...lastNonSpace].map { $0.ch })
+                for linkMatch in LinkDetector.matches(in: rowStr) {
+                    let startIdx = String.Index(utf16Offset: linkMatch.range.location, in: rowStr)
+                    let endIdx = String.Index(utf16Offset: NSMaxRange(linkMatch.range), in: rowStr)
+                    let c0 = rowStr.distance(from: rowStr.startIndex, to: startIdx)
+                    let c1 = rowStr.distance(from: rowStr.startIndex, to: endIdx)
+                    if c1 > c0 {
+                        rowCells[min(c0, limit - 1)].fg.withAlphaComponent(0.65).setFill()
+                        NSRect(
+                            x: padX + CGFloat(c0) * cellWidth,
+                            y: y + cellHeight - 2,
+                            width: CGFloat(c1 - c0) * cellWidth,
+                            height: 1
+                        ).fill()
+                    }
+                }
             }
         }
 

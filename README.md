@@ -4,7 +4,7 @@
 
 Built directly on `AppKit`, `WebKit`, and POSIX PTYs (`forkpty`) in pure Swift. Near-instant startup, One Dark Pro syntax highlighting across 12 formats, live Markdown & Mermaid diagram preview, guided onboarding for Claude & Antigravity, and a dockable multi-agent terminal sidepanel.
 
-[Download SubLite.dmg (v1.0.0)](https://github.com/Kashifwahaj/sublite/releases/latest/download/SubLite.dmg) · [Download SubLite.zip](https://github.com/Kashifwahaj/sublite/releases/latest/download/SubLite.zip) · [GitHub Releases](https://github.com/Kashifwahaj/sublite/releases) · [Launch Page](index.html) · [MIT License](LICENSE)
+[Download SubLite.dmg (v1.1.0)](https://github.com/Kashifwahaj/sublite/releases/latest/download/SubLite.dmg) · [Download SubLite.zip](https://github.com/Kashifwahaj/sublite/releases/latest/download/SubLite.zip) · [GitHub Releases](https://github.com/Kashifwahaj/sublite/releases) · [Launch Page](index.html) · [MIT License](LICENSE)
 
 | Architecture | Terminal | Dependencies | Minimum OS |
 | :--- | :--- | :--- | :--- |

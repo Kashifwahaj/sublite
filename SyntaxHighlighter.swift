@@ -523,6 +523,11 @@ final class SyntaxHighlighter {
             }
         }
 
+        // Visual underline for recognized HTTP/HTTPS links
+        for linkMatch in LinkDetector.matches(in: string, range: range) {
+            textStorage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: linkMatch.range)
+        }
+
         textStorage.endEditing()
     }
 
@@ -761,5 +766,98 @@ final class SyntaxHighlighter {
             guard let match = match else { return }
             textStorage.addAttribute(.foregroundColor, value: Theme.number, range: match.range)
         }
+    }
+}
+
+enum LinkDetector {
+    struct Match {
+        let range: NSRange
+        let url: URL
+    }
+
+    private static let regex = try! NSRegularExpression(pattern: #"https?://[^\s<>"'`]+"#, options: [])
+
+    private final class MenuTarget: NSObject {
+        static let shared = MenuTarget()
+
+        @objc func openLink(_ sender: NSMenuItem) {
+            guard let url = sender.representedObject as? URL else { return }
+            NSWorkspace.shared.open(url)
+        }
+
+        @objc func copyLink(_ sender: NSMenuItem) {
+            guard let url = sender.representedObject as? URL else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        }
+    }
+
+    static func matches(in string: String, range targetRange: NSRange? = nil) -> [Match] {
+        let nsString = string as NSString
+        let searchRange = targetRange ?? NSRange(location: 0, length: nsString.length)
+        guard searchRange.length > 0 else { return [] }
+
+        var results: [Match] = []
+        regex.enumerateMatches(in: string, options: [], range: searchRange) { match, _, _ in
+            guard let match = match else { return }
+            var trimmed = nsString.substring(with: match.range)
+            var len = match.range.length
+
+            // Strip trailing punctuation and unmatched closing brackets
+            while let last = trimmed.last {
+                if ".,;:!?".contains(last) {
+                    trimmed.removeLast()
+                    len -= (String(last) as NSString).length
+                } else if last == ")" || last == "]" || last == "}" {
+                    let open: Character = last == ")" ? "(" : (last == "]" ? "[" : "{")
+                    let opens = trimmed.filter { $0 == open }.count
+                    let closes = trimmed.filter { $0 == last }.count
+                    if closes > opens {
+                        trimmed.removeLast()
+                        len -= 1
+                    } else {
+                        break
+                    }
+                } else {
+                    break
+                }
+            }
+
+            guard len > 0, let url = URL(string: trimmed), url.host != nil else { return }
+            results.append(Match(range: NSRange(location: match.range.location, length: len), url: url))
+        }
+        return results
+    }
+
+    static func link(atUTF16Index index: Int, in string: String) -> URL? {
+        let nsString = string as NSString
+        guard index >= 0, index < nsString.length else { return nil }
+        let lineRange = nsString.lineRange(for: NSRange(location: index, length: 0))
+        return matches(in: string, range: lineRange)
+            .first(where: { NSLocationInRange(index, $0.range) })?
+            .url
+    }
+
+    static func link(atCharOffset offset: Int, in line: String) -> URL? {
+        guard offset >= 0, offset < line.count else { return nil }
+        let strIdx = line.index(line.startIndex, offsetBy: offset)
+        let utf16Offset = strIdx.utf16Offset(in: line)
+        return matches(in: line)
+            .first(where: { NSLocationInRange(utf16Offset, $0.range) })?
+            .url
+    }
+
+    static func prependLinkMenuItems(for url: URL, to menu: NSMenu) {
+        let openItem = NSMenuItem(title: "Open Link", action: #selector(MenuTarget.openLink(_:)), keyEquivalent: "")
+        openItem.target = MenuTarget.shared
+        openItem.representedObject = url
+
+        let copyItem = NSMenuItem(title: "Copy Link", action: #selector(MenuTarget.copyLink(_:)), keyEquivalent: "")
+        copyItem.target = MenuTarget.shared
+        copyItem.representedObject = url
+
+        menu.insertItem(NSMenuItem.separator(), at: 0)
+        menu.insertItem(copyItem, at: 0)
+        menu.insertItem(openItem, at: 0)
     }
 }
