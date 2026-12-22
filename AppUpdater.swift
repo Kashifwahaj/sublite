@@ -127,8 +127,9 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
         SemanticVersion(currentVersionString) ?? SemanticVersion("1.0.0")!
     }
 
-    /// Runs a quiet background check shortly after launch if cooldown has elapsed.
+    /// Runs a quiet background check shortly after launch if enabled and cooldown has elapsed.
     func scheduleLaunchCheck() {
+        guard EditorSettingsStore.shared.isAutoUpdateCheckEnabled else { return }
         let lastCheck = UserDefaults.standard.double(forKey: Self.lastAutoCheckKey)
         let now = Date().timeIntervalSince1970
         if lastCheck > 0 && (now - lastCheck) < Self.autoCheckCooldown {

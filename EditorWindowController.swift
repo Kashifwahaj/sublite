@@ -145,7 +145,106 @@ final class EditorTextView: NSTextView {
         }
     }
 
-    // MARK: - Code Auto-Indent & Multi-Line Tab/Backtab
+    // MARK: - Current Line Highlight, Auto-Close Pairs, Auto-Indent & Multi-Line Tab/Backtab
+
+    override func setSelectedRange(_ charRange: NSRange, affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        super.setSelectedRange(charRange, affinity: affinity, stillSelecting: stillSelectingFlag)
+        if settingsStore.isHighlightCurrentLineEnabled {
+            needsDisplay = true
+        }
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard settingsStore.isHighlightCurrentLineEnabled,
+              let layoutManager = layoutManager,
+              let textContainer = textContainer else { return }
+
+        let nsText = string as NSString
+        let sel = selectedRange()
+        guard sel.location != NSNotFound, sel.location <= nsText.length else { return }
+
+        let lineRect: NSRect
+        if nsText.length == 0 {
+            let lineHeight = font.map { layoutManager.defaultLineHeight(for: $0) } ?? 16
+            lineRect = NSRect(x: 0, y: textContainerOrigin.y, width: bounds.width, height: lineHeight)
+        } else {
+            let clampedLoc = min(sel.location, nsText.length)
+            let lineRange = nsText.lineRange(for: NSRange(location: clampedLoc, length: 0))
+            if clampedLoc == nsText.length && (nsText.character(at: nsText.length - 1) == 0x0A || nsText.character(at: nsText.length - 1) == 0x0D) {
+                let extra = layoutManager.extraLineFragmentRect
+                lineRect = NSRect(x: 0, y: extra.minY + textContainerOrigin.y, width: bounds.width, height: extra.height)
+            } else {
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
+                var fragmentRect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                if fragmentRect.height <= 0 {
+                    fragmentRect.size.height = font.map { layoutManager.defaultLineHeight(for: $0) } ?? 16
+                }
+                lineRect = NSRect(x: 0, y: fragmentRect.minY + textContainerOrigin.y, width: bounds.width, height: fragmentRect.height)
+            }
+        }
+
+        if lineRect.intersects(rect) {
+            NSColor(white: 1.0, alpha: 0.045).setFill()
+            lineRect.fill()
+        }
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        if settingsStore.isAutoClosePairsEnabled,
+           (isCodeLanguageProvider?() ?? false),
+           replacementRange.location == NSNotFound,
+           let str = string as? String,
+           str.count == 1,
+           let ch = str.first,
+           handleAutoClosePair(character: ch) {
+            return
+        }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    private func handleAutoClosePair(character ch: Character) -> Bool {
+        let pairs: [Character: Character] = ["(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'"]
+        let closingChars: Set<Character> = [")", "]", "}", "\"", "'"]
+        let nsText = self.string as NSString
+        let sel = selectedRange()
+        guard sel.location != NSNotFound, sel.location + sel.length <= nsText.length else { return false }
+
+        if sel.length == 0, closingChars.contains(ch), sel.location < nsText.length {
+            let nextStr = nsText.substring(with: NSRange(location: sel.location, length: 1))
+            if nextStr.first == ch {
+                setSelectedRange(NSRange(location: sel.location + 1, length: 0))
+                return true
+            }
+        }
+
+        guard let closeChar = pairs[ch] else { return false }
+
+        if sel.length > 0 {
+            let selectedText = nsText.substring(with: sel)
+            let wrapped = "\(ch)\(selectedText)\(closeChar)"
+            return applyTextEdit(in: sel, replacement: wrapped, newSelection: NSRange(location: sel.location + 1, length: sel.length))
+        }
+
+        let insertion = "\(ch)\(closeChar)"
+        return applyTextEdit(in: sel, replacement: insertion, newSelection: NSRange(location: sel.location + 1, length: 0))
+    }
+
+    private func handleAutoDeleteEmptyPair() -> Bool {
+        let pairs: [Character: Character] = ["(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'"]
+        let nsText = string as NSString
+        let sel = selectedRange()
+        guard sel.location != NSNotFound, sel.length == 0, sel.location > 0, sel.location < nsText.length else {
+            return false
+        }
+        let prevStr = nsText.substring(with: NSRange(location: sel.location - 1, length: 1))
+        let nextStr = nsText.substring(with: NSRange(location: sel.location, length: 1))
+        guard let prevChar = prevStr.first, let nextChar = nextStr.first, pairs[prevChar] == nextChar else {
+            return false
+        }
+        let deleteRange = NSRange(location: sel.location - 1, length: 2)
+        return applyTextEdit(in: deleteRange, replacement: "", newSelection: NSRange(location: sel.location - 1, length: 0))
+    }
 
     override func doCommand(by selector: Selector) {
         if selector == #selector(NSResponder.insertNewline(_:)),
@@ -154,14 +253,27 @@ final class EditorTextView: NSTextView {
            handleCodeAutoIndentOnNewline() {
             return
         }
-        if selector == #selector(NSResponder.insertTab(_:)),
-           settingsStore.isMultiLineTabIndentEnabled,
-           handleMultiLineTabIndent() {
-            return
+        if selector == #selector(NSResponder.insertTab(_:)) {
+            if settingsStore.isMultiLineTabIndentEnabled, handleMultiLineTabIndent() {
+                return
+            }
+            if settingsStore.isIndentWithSpacesEnabled {
+                let sel = selectedRange()
+                let indent = settingsStore.indentUnit
+                if applyTextEdit(in: sel, replacement: indent, newSelection: NSRange(location: sel.location + indent.utf16.count, length: 0)) {
+                    return
+                }
+            }
         }
         if selector == #selector(NSResponder.insertBacktab(_:)),
            settingsStore.isMultiLineTabIndentEnabled,
            handleBacktabUnindent() {
+            return
+        }
+        if selector == #selector(NSResponder.deleteBackward(_:)),
+           settingsStore.isAutoClosePairsEnabled,
+           (isCodeLanguageProvider?() ?? false),
+           handleAutoDeleteEmptyPair() {
             return
         }
         super.doCommand(by: selector)
@@ -219,13 +331,14 @@ final class EditorTextView: NSTextView {
                     location: sel.location - trailingSpacesBefore,
                     length: trailingSpacesBefore + leadingSpacesAfter
                 )
-                let insertion = "\n\(baseIndent)\t\n\(baseIndent)"
-                let newCursor = replaceRange.location + 1 + baseIndent.utf16.count + 1
+                let indentUnit = settingsStore.indentUnit
+                let insertion = "\n\(baseIndent)\(indentUnit)\n\(baseIndent)"
+                let newCursor = replaceRange.location + 1 + baseIndent.utf16.count + indentUnit.utf16.count
                 return applyTextEdit(in: replaceRange, replacement: insertion, newSelection: NSRange(location: newCursor, length: 0))
             }
 
             if let lastBefore = trimmedBefore.last, bracketPairs[lastBefore] != nil {
-                let insertion = "\n\(baseIndent)\t"
+                let insertion = "\n\(baseIndent)\(settingsStore.indentUnit)"
                 let newCursor = sel.location + insertion.utf16.count
                 return applyTextEdit(in: sel, replacement: insertion, newSelection: NSRange(location: newCursor, length: 0))
             }
@@ -279,6 +392,8 @@ final class EditorTextView: NSTextView {
         let (lineRange, isMultiLine) = affectedLineRange(for: sel, in: nsText)
         guard isMultiLine else { return false }
 
+        let indentUnit = settingsStore.indentUnit
+        let indentLen = indentUnit.utf16.count
         var updated = ""
         var lineCount = 0
         var pos = lineRange.location
@@ -286,7 +401,7 @@ final class EditorTextView: NSTextView {
 
         while pos < end {
             let singleLine = nsText.lineRange(for: NSRange(location: pos, length: 0))
-            updated.append("\t")
+            updated.append(indentUnit)
             updated.append(nsText.substring(with: singleLine))
             lineCount += 1
             pos = NSMaxRange(singleLine)
@@ -296,10 +411,10 @@ final class EditorTextView: NSTextView {
         let newSelLength: Int
         if sel.location == lineRange.location {
             newSelLocation = sel.location
-            newSelLength = sel.length + lineCount
+            newSelLength = sel.length + (lineCount * indentLen)
         } else {
-            newSelLocation = sel.location + 1
-            newSelLength = sel.length + max(0, lineCount - 1)
+            newSelLocation = sel.location + indentLen
+            newSelLength = sel.length + max(0, (lineCount - 1) * indentLen)
         }
 
         return applyTextEdit(in: lineRange, replacement: updated, newSelection: NSRange(location: newSelLocation, length: newSelLength))
@@ -332,8 +447,9 @@ final class EditorTextView: NSTextView {
             if lineStr.hasPrefix("\t") {
                 removeCount = 1
             } else {
+                let maxSpaces = settingsStore.tabSize
                 for ch in lineStr {
-                    if ch == " " && removeCount < 4 {
+                    if ch == " " && removeCount < maxSpaces {
                         removeCount += 1
                     } else {
                         break
@@ -449,25 +565,25 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let projectTintDot = TintIndicatorDotView()
     private var tintPopover: NSPopover?
     private var tintObserver: NSObjectProtocol?
+    private var settingsObserver: NSObjectProtocol?
+    private var lineNumberWidthConstraint: NSLayoutConstraint!
     private var extraTerminals: [TerminalView] = []
     private var webViewPanes: [WebViewPane] = []
     private weak var draggedPane: NSView?
     private var pendingHoveredRegion: TerminalDockPosition?
-    private static let wordWrapKey = "SubLite.WordWrapEnabled"
     private var isSidebarOnRight = false
-    private(set) var isWordWrapEnabled: Bool = UserDefaults.standard.bool(forKey: EditorWindowController.wordWrapKey)
+    var isWordWrapEnabled: Bool {
+        EditorSettingsStore.shared.isWordWrapEnabled
+    }
     private var terminalDockPosition: TerminalDockPosition = .right
 
     var isAutoSaveEnabled: Bool {
-        get {
-            if UserDefaults.standard.object(forKey: "SubLite.AutoSaveEnabled") == nil { return true }
-            return UserDefaults.standard.bool(forKey: "SubLite.AutoSaveEnabled")
-        }
-        set { UserDefaults.standard.set(newValue, forKey: "SubLite.AutoSaveEnabled") }
+        get { EditorSettingsStore.shared.isAutoSaveEnabled }
+        set { EditorSettingsStore.shared.isAutoSaveEnabled = newValue }
     }
     var isBottomBarHidden: Bool {
-        get { UserDefaults.standard.bool(forKey: "SubLite.BottomBarHidden") }
-        set { UserDefaults.standard.set(newValue, forKey: "SubLite.BottomBarHidden") }
+        get { !EditorSettingsStore.shared.isBottomBarVisible }
+        set { EditorSettingsStore.shared.isBottomBarVisible = !newValue }
     }
     private var autoSaveWorkItem: DispatchWorkItem?
     private var overlayEventMonitor: Any?
@@ -508,17 +624,13 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         return hasPreviewableFileOpen && !editorPreviewSplitView.isHidden
     }
 
-    private static let editorFontSizeKey = "SubLite.EditorFontSize"
-    private static let defaultEditorFontSize: CGFloat = 13
+    private static let defaultEditorFontSize: CGFloat = EditorSettingsStore.defaultEditorFontSize
 
     private(set) var currentFileURL: URL?
     private(set) var currentFolderURL: URL?
     private(set) var currentLanguage: CodeLanguage = .plainText
     private(set) var isDirty = false
-    private(set) var fontSize: CGFloat = {
-        let saved = UserDefaults.standard.double(forKey: "SubLite.EditorFontSize")
-        return saved > 0 ? min(36, max(9, CGFloat(saved))) : 13
-    }()
+    private(set) var fontSize: CGFloat = EditorSettingsStore.shared.editorFontSize
     private var editorFont: NSFont {
         NSFont(name: "SF Mono", size: fontSize) ?? NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
     }
@@ -688,6 +800,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         rightPane.addSubview(editorDragPill)
 
         findBarHeightConstraint = findBar.heightAnchor.constraint(equalToConstant: 0)
+        let lineNumbersVisible = EditorSettingsStore.shared.isLineNumbersVisible
+        lineNumberView.isHidden = !lineNumbersVisible
+        lineNumberWidthConstraint = lineNumberView.widthAnchor.constraint(
+            equalToConstant: lineNumbersVisible ? lineNumberView.ruleThickness : 0
+        )
         NSLayoutConstraint.activate([
             editorCloseBtn.topAnchor.constraint(equalTo: rightPane.topAnchor, constant: 8),
             editorCloseBtn.trailingAnchor.constraint(equalTo: rightPane.trailingAnchor, constant: -14),
@@ -698,7 +815,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             lineNumberView.topAnchor.constraint(equalTo: rightPane.topAnchor),
             lineNumberView.leadingAnchor.constraint(equalTo: rightPane.leadingAnchor),
             lineNumberView.bottomAnchor.constraint(equalTo: findBar.topAnchor),
-            lineNumberView.widthAnchor.constraint(equalToConstant: lineNumberView.ruleThickness),
+            lineNumberWidthConstraint,
 
             editorScrollView.topAnchor.constraint(equalTo: rightPane.topAnchor),
             editorScrollView.leadingAnchor.constraint(equalTo: lineNumberView.trailingAnchor),
@@ -1167,6 +1284,13 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         ) { [weak self] _ in
             self?.updateGitBranch()
         }
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: EditorSettingsStore.didChangeNotification,
+            object: EditorSettingsStore.shared,
+            queue: .main
+        ) { [weak self] _ in
+            self?.applySettingsChanges()
+        }
     }
 
     deinit {
@@ -1177,6 +1301,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
         if let windowActiveObserver = windowActiveObserver {
             NotificationCenter.default.removeObserver(windowActiveObserver)
+        }
+        if let settingsObserver = settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
         }
         ProjectTintColorPanelCoordinator.shared.detach(owner: self)
         if let monitor = overlayEventMonitor {
@@ -1400,10 +1527,26 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: item)
     }
 
+    private func formattedTextBeforeSaving() -> String {
+        let formatted = EditorSettingsStore.shared.formattedTextForSave(textView.string)
+        if formatted != textView.string {
+            let previousSel = textView.selectedRange()
+            textView.string = formatted
+            let maxLen = (formatted as NSString).length
+            let clampedLoc = min(previousSel.location, maxLen)
+            let clampedLen = min(previousSel.length, maxLen - clampedLoc)
+            textView.setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
+            applyHighlighting(resetFullBaseAttributes: true)
+            lineNumberView.invalidateLineCache()
+        }
+        return formatted
+    }
+
     private func performAutoSave() {
         guard isAutoSaveEnabled, isDirty, let url = currentFileURL else { return }
         do {
-            try textView.string.write(to: url, atomically: true, encoding: .utf8)
+            let content = formattedTextBeforeSaving()
+            try content.write(to: url, atomically: true, encoding: .utf8)
             isDirty = false
             updateChrome()
         } catch {
@@ -2278,9 +2421,31 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         window?.contentView?.layoutSubtreeIfNeeded()
     }
 
+    private func applyLineNumbersVisibility() {
+        let visible = EditorSettingsStore.shared.isLineNumbersVisible
+        lineNumberView.isHidden = !visible
+        lineNumberWidthConstraint?.constant = visible ? lineNumberView.ruleThickness : 0
+        window?.contentView?.layoutSubtreeIfNeeded()
+        if visible {
+            lineNumberView.refresh()
+        }
+    }
+
+    private func applySettingsChanges() {
+        applyWordWrap()
+        applyBottomBarVisibility()
+        applyLineNumbersVisibility()
+        applyFontSize(EditorSettingsStore.shared.editorFontSize, persist: false)
+        textView.needsDisplay = true
+        if isAutoSaveEnabled {
+            performAutoSave()
+        } else {
+            autoSaveWorkItem?.cancel()
+        }
+    }
+
     func toggleWordWrap() {
-        isWordWrapEnabled.toggle()
-        UserDefaults.standard.set(isWordWrapEnabled, forKey: Self.wordWrapKey)
+        EditorSettingsStore.shared.isWordWrapEnabled.toggle()
         applyWordWrap()
     }
 
@@ -2441,10 +2606,16 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     private func setFontSize(_ newSize: CGFloat) {
+        applyFontSize(newSize, persist: true)
+    }
+
+    private func applyFontSize(_ newSize: CGFloat, persist: Bool) {
         let clamped = min(36, max(9, newSize))
         guard clamped != fontSize else { return }
         fontSize = clamped
-        UserDefaults.standard.set(Double(clamped), forKey: Self.editorFontSizeKey)
+        if persist {
+            EditorSettingsStore.shared.editorFontSize = clamped
+        }
         let font = editorFont
         textView.font = font
         applyHighlighting(resetFullBaseAttributes: true)
@@ -2457,7 +2628,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             return
         }
         do {
-            try textView.string.write(to: url, atomically: true, encoding: .utf8)
+            let content = formattedTextBeforeSaving()
+            try content.write(to: url, atomically: true, encoding: .utf8)
             isDirty = false
             updateChrome()
         } catch {

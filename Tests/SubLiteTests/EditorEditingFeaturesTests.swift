@@ -162,4 +162,102 @@ final class EditorEditingFeaturesTests: XCTestCase {
         tv.doCommand(by: #selector(NSResponder.insertTab(_:)))
         XCTAssertEqual(tv.string, "\t")
     }
+
+    // MARK: - Feature 3: Expanded Settings, Spaces Indent, Auto-Close Pairs & Save Formatting
+
+    func testExpandedSettingsStoreDefaultsClampingAndReset() {
+        XCTAssertTrue(store.isAutoClosePairsEnabled)
+        XCTAssertFalse(store.isIndentWithSpacesEnabled)
+        XCTAssertEqual(store.tabSize, 4)
+        XCTAssertEqual(store.indentUnit, "\t")
+        XCTAssertTrue(store.isHighlightCurrentLineEnabled)
+        XCTAssertTrue(store.isLineNumbersVisible)
+        XCTAssertFalse(store.isWordWrapEnabled)
+        XCTAssertTrue(store.isBottomBarVisible)
+        XCTAssertEqual(store.editorFontSize, 13)
+        XCTAssertTrue(store.isAutoSaveEnabled)
+        XCTAssertFalse(store.isTrimTrailingWhitespaceOnSaveEnabled)
+        XCTAssertFalse(store.isEnsureFinalNewlineOnSaveEnabled)
+        XCTAssertTrue(store.isAutoUpdateCheckEnabled)
+
+        store.isIndentWithSpacesEnabled = true
+        store.tabSize = 2
+        XCTAssertEqual(store.indentUnit, "  ")
+
+        store.tabSize = 99
+        XCTAssertEqual(store.tabSize, 4)
+
+        store.editorFontSize = 100
+        XCTAssertEqual(store.editorFontSize, 36)
+        store.editorFontSize = 2
+        XCTAssertEqual(store.editorFontSize, 9)
+
+        store.isBottomBarVisible = false
+        XCTAssertTrue(defaults.bool(forKey: EditorSettingsStore.bottomBarHiddenKey))
+
+        store.resetToDefaults()
+        XCTAssertFalse(store.isIndentWithSpacesEnabled)
+        XCTAssertEqual(store.tabSize, 4)
+        XCTAssertEqual(store.editorFontSize, 13)
+        XCTAssertTrue(store.isBottomBarVisible)
+    }
+
+    func testFormattedTextForSaveTrimAndFinalNewline() {
+        let raw = "let a = 1   \nlet b = 2\t\t"
+        XCTAssertEqual(store.formattedTextForSave(raw), raw)
+
+        store.isTrimTrailingWhitespaceOnSaveEnabled = true
+        XCTAssertEqual(store.formattedTextForSave(raw), "let a = 1\nlet b = 2")
+
+        store.isEnsureFinalNewlineOnSaveEnabled = true
+        XCTAssertEqual(store.formattedTextForSave(raw), "let a = 1\nlet b = 2\n")
+        XCTAssertEqual(store.formattedTextForSave(""), "")
+    }
+
+    func testAutoClosePairsInsertSkipWrapAndDeleteEmptyPair() {
+        let tv = makeEditor(text: "foo", selection: NSRange(location: 3, length: 0), isCode: true)
+        tv.insertText("(", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(tv.string, "foo()")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 4, length: 0))
+
+        // Typing closing paren skips over existing ')'
+        tv.insertText(")", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(tv.string, "foo()")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 5, length: 0))
+
+        // Backspace inside empty pair deletes both
+        tv.setSelectedRange(NSRange(location: 4, length: 0))
+        tv.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        XCTAssertEqual(tv.string, "foo")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 3, length: 0))
+
+        // Wrapping selection with quotes
+        tv.setSelectedRange(NSRange(location: 0, length: 3))
+        tv.insertText("\"", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(tv.string, "\"foo\"")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 1, length: 3))
+
+        // Disabled when toggled off
+        store.isAutoClosePairsEnabled = false
+        let offTV = makeEditor(text: "", selection: NSRange(location: 0, length: 0), isCode: true)
+        offTV.insertText("(", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(offTV.string, "(")
+    }
+
+    func testIndentWithSpacesAndCustomTabSize() {
+        store.isIndentWithSpacesEnabled = true
+        store.tabSize = 2
+
+        let tv = makeEditor(text: "alpha\nbeta", selection: NSRange(location: 0, length: 10), isCode: true)
+        tv.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(tv.string, "  alpha\n  beta")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 0, length: 14))
+
+        tv.doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+        XCTAssertEqual(tv.string, "alpha\nbeta")
+
+        let autoTV = makeEditor(text: "if ok {", selection: NSRange(location: 7, length: 0), isCode: true)
+        autoTV.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(autoTV.string, "if ok {\n  ")
+    }
 }
