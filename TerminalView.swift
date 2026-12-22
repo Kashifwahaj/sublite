@@ -1,7 +1,7 @@
 import AppKit
 import Darwin
 
-private struct TerminalCell {
+struct TerminalCell {
     var ch: Character = " "
     var fg: NSColor = Theme.text
     var bg: NSColor? = nil
@@ -44,24 +44,65 @@ final class TerminalHeaderView: NSView {
     }
 }
 
-private final class TerminalCanvasView: NSView, NSTextInputClient {
+struct ScrollbackRingBuffer {
+    private var storage: [[TerminalCell]] = []
+    private var head: Int = 0
+    private(set) var count: Int = 0
+    let capacity: Int
+
+    init(capacity: Int = 2000) {
+        self.capacity = capacity
+        self.storage.reserveCapacity(capacity)
+    }
+
+    mutating func append(_ row: [TerminalCell]) {
+        if storage.count < capacity {
+            storage.append(row)
+            count = storage.count
+        } else {
+            storage[head] = row
+            head = (head + 1) % capacity
+            count = capacity
+        }
+    }
+
+    mutating func removeAll() {
+        storage.removeAll(keepingCapacity: true)
+        head = 0
+        count = 0
+    }
+
+    subscript(index: Int) -> [TerminalCell] {
+        storage[(head + index) % capacity]
+    }
+
+    func orderedRows() -> [[TerminalCell]] {
+        guard count > 0 else { return [] }
+        if storage.count < capacity || head == 0 {
+            return Array(storage.prefix(count))
+        }
+        return Array(storage[head..<capacity]) + Array(storage[0..<head])
+    }
+}
+
+final class TerminalCanvasView: NSView, NSTextInputClient {
     private var markedTextStorage = NSMutableAttributedString()
-    private var cols: Int = 80
-    private var rows: Int = 24
-    private var screen: [[TerminalCell]] = []
-    private var scrollback: [[TerminalCell]] = []
+    private(set) var cols: Int = 80
+    private(set) var rows: Int = 24
+    private(set) var screen: [[TerminalCell]] = []
+    private(set) var scrollback = ScrollbackRingBuffer(capacity: 2000)
     private var savedMainScreen: [[TerminalCell]]?
     private var savedMainCursor: (Int, Int) = (0, 0)
-    private var isAltScreen = false
+    private(set) var isAltScreen = false
 
-    private var cursorRow = 0
-    private var cursorCol = 0
+    private(set) var cursorRow = 0
+    private(set) var cursorCol = 0
     private var savedCursor: (Int, Int) = (0, 0)
     private var scrollTop = 0
     private var scrollBottom = 23
-    private var cursorVisible = true
-    private var bracketedPaste = false
-    private var scrollOffset = 0 // 0 = bottom
+    private(set) var cursorVisible = true
+    private(set) var bracketedPaste = false
+    private(set) var scrollOffset = 0 // 0 = bottom
 
     private var currentFG: NSColor = Theme.text
     private var currentBG: NSColor? = nil
@@ -70,8 +111,8 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
 
     // Selection (only active when user drags across cells)
     private var dragOrigin: (row: Int, col: Int)?
-    private var selStart: (row: Int, col: Int)?
-    private var selEnd: (row: Int, col: Int)?
+    private(set) var selStart: (row: Int, col: Int)?
+    private(set) var selEnd: (row: Int, col: Int)?
 
     private var escBuffer = ""
     private var inEsc = false
@@ -185,7 +226,7 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
     }
 
     var currentText: String {
-        let allRows = (isAltScreen ? [] : scrollback) + screen
+        let allRows = (isAltScreen ? [] : scrollback.orderedRows()) + screen
         return allRows.map { row in
             var s = String(row.map { $0.ch })
             while s.last == " " { s.removeLast() }
@@ -480,14 +521,14 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
         selectAllVisible()
     }
 
-    private func selectAllVisible() {
+    func selectAllVisible() {
         guard rows > 0, cols > 0 else { return }
         selStart = (0, 0)
         selEnd = (rows - 1, cols - 1)
         needsDisplay = true
     }
 
-    private func copySelection() {
+    func copySelection() {
         guard let a = selStart, let b = selEnd else { return }
         let start = (a.row < b.row || (a.row == b.row && a.col <= b.col)) ? a : b
         let end = (start.row == a.row && start.col == a.col) ? b : a
@@ -511,7 +552,7 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
         }
     }
 
-    private func pasteToPTY() {
+    func pasteToPTY() {
         guard let str = NSPasteboard.general.string(forType: .string), !str.isEmpty else { return }
         if bracketedPaste {
             sendString("\u{1B}[200~" + str + "\u{1B}[201~")
@@ -590,9 +631,6 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
         if !isAltScreen && top == 0 {
             for i in 0..<n {
                 scrollback.append(screen[i])
-            }
-            if scrollback.count > 2000 {
-                scrollback.removeFirst(scrollback.count - 2000)
             }
         }
         for r in top..<(bottom - n + 1) {
@@ -990,13 +1028,13 @@ private final class TerminalCanvasView: NSView, NSTextInputClient {
     }
 }
 
-private enum VoiceToolbarState {
+enum VoiceToolbarState {
     case initial
     case aiReady
     case voiceActive
 }
 
-private final class TerminalSession {
+final class TerminalSession {
     let id: Int
     var title: String
     let canvas = TerminalCanvasView()
@@ -1122,7 +1160,7 @@ private final class TerminalSession {
         let n = Darwin.read(masterFD, &buf, buf.count)
         if n > 0 {
             pendingUTF8.append(contentsOf: buf[0..<n])
-            let (decoded, remainder) = decodeUTF8Prefix(pendingUTF8)
+            let (decoded, remainder) = Self.decodeUTF8Prefix(pendingUTF8)
             pendingUTF8 = remainder
             if !decoded.isEmpty {
                 DispatchQueue.main.async { [weak self] in
@@ -1137,7 +1175,7 @@ private final class TerminalSession {
         }
     }
 
-    private func decodeUTF8Prefix(_ data: Data) -> (String, Data) {
+    static func decodeUTF8Prefix(_ data: Data) -> (String, Data) {
         if let str = String(data: data, encoding: .utf8) {
             return (str, Data())
         }
@@ -1397,6 +1435,7 @@ final class TerminalView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.sidebarBg.cgColor
+        LiquidGlassChrome.applyPaneStyle(self, cornerRadius: 10)
         setupUI()
     }
 

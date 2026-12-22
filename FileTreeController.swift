@@ -128,11 +128,9 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
     private static let fontSizeKey = "SubLite.SidebarFontSize"
     private static let defaultFontSize: CGFloat = 12
 
+    private let defaults: UserDefaults
     private var rootNode: FileNode?
-    private(set) var fontSize: CGFloat = {
-        let saved = UserDefaults.standard.double(forKey: "SubLite.SidebarFontSize")
-        return saved > 0 ? min(36, max(9, CGFloat(saved))) : 12
-    }()
+    private(set) var fontSize: CGFloat
     var onSelectFile: ((URL) -> Void)?
     var onOpenFolderRequested: (() -> Void)?
     var onShowGlobalSearch: (() -> Void)?
@@ -145,8 +143,12 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
-    override init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let saved = defaults.double(forKey: Self.fontSizeKey)
+        self.fontSize = saved > 0 ? min(36, max(9, CGFloat(saved))) : Self.defaultFontSize
         super.init()
+        LiquidGlassChrome.applyPaneStyle(sidebarContainer, cornerRadius: 10)
         let vibrancy = NSVisualEffectView()
         vibrancy.material = .sidebar
         vibrancy.blendingMode = .behindWindow
@@ -465,30 +467,56 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
-    private func createItem(named rawName: String, isFolder: Bool, in directoryURL: URL) {
+    enum CreateItemError: Error, Equatable {
+        case emptyName
+        case leadingSlash
+        case invalidPathComponent(isFolder: Bool)
+        case alreadyExists(trimmedName: String, parentName: String, isFolder: Bool)
+        case filesystemError(String, isFolder: Bool)
+
+        var alertTitle: String {
+            switch self {
+            case .emptyName, .leadingSlash, .invalidPathComponent:
+                return "Invalid Name"
+            case .alreadyExists(_, _, let isFolder):
+                return isFolder ? "Folder Already Exists" : "File Already Exists"
+            case .filesystemError(_, let isFolder):
+                return isFolder ? "Could Not Create Folder" : "Could Not Create File"
+            }
+        }
+
+        var alertMessage: String {
+            switch self {
+            case .emptyName:
+                return "Please enter a name."
+            case .leadingSlash:
+                return "Please enter a relative name without a leading slash."
+            case .invalidPathComponent(let isFolder):
+                return "Please enter a valid \(isFolder ? "folder" : "file") name."
+            case .alreadyExists(let trimmedName, let parentName, _):
+                return "\"\(trimmedName)\" already exists in \"\(parentName)\"."
+            case .filesystemError(let message, _):
+                return message
+            }
+        }
+    }
+
+    static func createItemOnDisk(named rawName: String, isFolder: Bool, in directoryURL: URL) -> Result<URL, CreateItemError> {
         var trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         if isFolder {
             while trimmed.hasSuffix("/") {
                 trimmed.removeLast()
             }
         }
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return .failure(.emptyName) }
 
         if trimmed.hasPrefix("/") {
-            presentErrorAlert(
-                title: "Invalid Name",
-                message: "Please enter a relative name without a leading slash."
-            )
-            return
+            return .failure(.leadingSlash)
         }
 
         let components = trimmed.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         if components.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) {
-            presentErrorAlert(
-                title: "Invalid Name",
-                message: "Please enter a valid \(isFolder ? "folder" : "file") name."
-            )
-            return
+            return .failure(.invalidPathComponent(isFolder: isFolder))
         }
 
         var destinationURL = directoryURL.standardizedFileURL
@@ -499,11 +527,11 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
         let fm = FileManager.default
         if fm.fileExists(atPath: destinationURL.path) {
-            presentErrorAlert(
-                title: isFolder ? "Folder Already Exists" : "File Already Exists",
-                message: "\"\(trimmed)\" already exists in \"\(directoryURL.lastPathComponent)\"."
-            )
-            return
+            return .failure(.alreadyExists(
+                trimmedName: trimmed,
+                parentName: directoryURL.lastPathComponent,
+                isFolder: isFolder
+            ))
         }
 
         do {
@@ -516,19 +544,25 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
                     throw CocoaError(.fileWriteUnknown)
                 }
             }
+            return .success(destinationURL)
         } catch {
-            presentErrorAlert(
-                title: isFolder ? "Could Not Create Folder" : "Could Not Create File",
-                message: error.localizedDescription
-            )
-            return
+            return .failure(.filesystemError(error.localizedDescription, isFolder: isFolder))
         }
+    }
 
-        refreshFolder()
-        revealNode(at: destinationURL)
-        onDidCreateItem?()
-        if !isFolder {
-            onSelectFile?(destinationURL)
+    private func createItem(named rawName: String, isFolder: Bool, in directoryURL: URL) {
+        switch Self.createItemOnDisk(named: rawName, isFolder: isFolder, in: directoryURL) {
+        case .success(let destinationURL):
+            refreshFolder()
+            revealNode(at: destinationURL)
+            onDidCreateItem?()
+            if !isFolder {
+                onSelectFile?(destinationURL)
+            }
+        case .failure(.emptyName):
+            return
+        case .failure(let error):
+            presentErrorAlert(title: error.alertTitle, message: error.alertMessage)
         }
     }
 
@@ -683,7 +717,7 @@ final class FileTreeController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let clamped = min(36, max(9, newSize))
         guard clamped != fontSize else { return }
         fontSize = clamped
-        UserDefaults.standard.set(Double(clamped), forKey: Self.fontSizeKey)
+        defaults.set(Double(clamped), forKey: Self.fontSizeKey)
         outlineView.rowHeight = rowHeight(for: clamped)
         outlineView.enumerateAvailableRowViews { rowView, _ in
             if let cell = rowView.view(atColumn: 0) as? FileTreeCellView {

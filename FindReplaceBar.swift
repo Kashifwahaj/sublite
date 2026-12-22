@@ -127,6 +127,7 @@ final class FindReplaceBar: NSView, NSTextFieldDelegate {
     }
 
     var isCaseSensitive: Bool { caseButton.state == .on }
+    var countText: String { countLabel.stringValue }
 
     @objc private func triggerSearch() {
         onSearchChanged?(findField.stringValue, isCaseSensitive)

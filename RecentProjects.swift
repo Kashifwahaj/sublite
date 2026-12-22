@@ -23,11 +23,25 @@ final class RecentProjectsStore {
 
     private let defaultsKey = "SubLite.RecentProjects"
     private let maxEntries = 25
+    private let defaults: UserDefaults
+    private let notificationCenter: NotificationCenter
+    private let noteRecentDocument: (URL) -> Void
+    private let clearRecentDocuments: () -> Void
 
-    private init() {}
+    init(
+        defaults: UserDefaults = .standard,
+        notificationCenter: NotificationCenter = .default,
+        noteRecentDocument: @escaping (URL) -> Void = { NSDocumentController.shared.noteNewRecentDocumentURL($0) },
+        clearRecentDocuments: @escaping () -> Void = { NSDocumentController.shared.clearRecentDocuments(nil) }
+    ) {
+        self.defaults = defaults
+        self.notificationCenter = notificationCenter
+        self.noteRecentDocument = noteRecentDocument
+        self.clearRecentDocuments = clearRecentDocuments
+    }
 
     func allProjects() -> [RecentProject] {
-        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+        guard let data = defaults.data(forKey: defaultsKey),
               let decoded = try? JSONDecoder().decode([StoredEntry].self, from: data) else {
             return []
         }
@@ -63,7 +77,7 @@ final class RecentProjectsStore {
             list.removeLast(list.count - maxEntries)
         }
         saveRaw(list)
-        NSDocumentController.shared.noteNewRecentDocumentURL(standardized)
+        noteRecentDocument(standardized)
     }
 
     func remove(_ folderURL: URL) {
@@ -74,21 +88,21 @@ final class RecentProjectsStore {
     }
 
     func clear() {
-        UserDefaults.standard.removeObject(forKey: defaultsKey)
-        NSDocumentController.shared.clearRecentDocuments(nil)
-        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+        defaults.removeObject(forKey: defaultsKey)
+        clearRecentDocuments()
+        notificationCenter.post(name: Self.didChangeNotification, object: nil)
     }
 
     func syncSystemRecentDocuments() {
         let existing = allProjects().filter { $0.exists }
-        NSDocumentController.shared.clearRecentDocuments(nil)
+        clearRecentDocuments()
         for project in existing.reversed() {
-            NSDocumentController.shared.noteNewRecentDocumentURL(project.url)
+            noteRecentDocument(project.url)
         }
     }
 
     private func loadRaw() -> [StoredEntry] {
-        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+        guard let data = defaults.data(forKey: defaultsKey),
               let decoded = try? JSONDecoder().decode([StoredEntry].self, from: data) else {
             return []
         }
@@ -97,9 +111,67 @@ final class RecentProjectsStore {
 
     private func saveRaw(_ entries: [StoredEntry]) {
         if let data = try? JSONEncoder().encode(entries) {
-            UserDefaults.standard.set(data, forKey: defaultsKey)
+            defaults.set(data, forKey: defaultsKey)
         }
-        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+        notificationCenter.post(name: Self.didChangeNotification, object: nil)
+    }
+}
+
+struct FolderSessionState: Codable, Equatable {
+    var lastFilePath: String?
+    var isEditorHidden: Bool
+}
+
+/// Persists per-folder last opened file and editor visibility across app launches.
+final class FolderSessionStore {
+    static let shared = FolderSessionStore()
+
+    private let defaultsKey = "SubLite.FolderSessions"
+    private let maxEntries = 100
+    private let defaults: UserDefaults
+    private let recentPathsProvider: () -> Set<String>
+
+    init(
+        defaults: UserDefaults = .standard,
+        recentPathsProvider: @escaping () -> Set<String> = {
+            Set(RecentProjectsStore.shared.allProjects().map { $0.url.standardizedFileURL.path })
+        }
+    ) {
+        self.defaults = defaults
+        self.recentPathsProvider = recentPathsProvider
+    }
+
+    func state(for folderURL: URL?) -> FolderSessionState? {
+        guard let path = folderURL?.standardizedFileURL.path else { return nil }
+        return loadAll()[path]
+    }
+
+    func setState(_ state: FolderSessionState, for folderURL: URL) {
+        let path = folderURL.standardizedFileURL.path
+        var map = loadAll()
+        map[path] = state
+        if map.count > maxEntries {
+            let recentPaths = recentPathsProvider()
+            for key in map.keys where key != path && !recentPaths.contains(key) {
+                map.removeValue(forKey: key)
+                if map.count <= maxEntries { break }
+            }
+        }
+        saveAll(map)
+    }
+
+    private func loadAll() -> [String: FolderSessionState] {
+        guard let data = defaults.data(forKey: defaultsKey),
+              let decoded = try? JSONDecoder().decode([String: FolderSessionState].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private func saveAll(_ map: [String: FolderSessionState]) {
+        if let data = try? JSONEncoder().encode(map) {
+            defaults.set(data, forKey: defaultsKey)
+        }
     }
 }
 
@@ -110,7 +182,9 @@ final class ProjectRowView: NSTableCellView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let tintDot = NSView()
     private let pathLabel = NSTextField(labelWithString: "")
+    private let currentBadgePill = NSView()
     private let currentBadge = NSTextField(labelWithString: "Current")
+    private let trailingStack = NSStackView()
     private let newWindowBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "macwindow.badge.plus", accessibilityDescription: "Open in New Window")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)) ?? NSImage(),
@@ -124,7 +198,9 @@ final class ProjectRowView: NSTableCellView {
         action: nil
     )
 
+    private var nameTrailingConstraint: NSLayoutConstraint!
     private var projectURL: URL?
+    private var isProjectAvailable = true
     private var trackingArea: NSTrackingArea?
     private var isHovered = false {
         didSet { updateHoverAppearance() }
@@ -149,6 +225,7 @@ final class ProjectRowView: NSTableCellView {
         nameLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         nameLabel.textColor = .white
         nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
         tintDot.wantsLayer = true
@@ -161,18 +238,25 @@ final class ProjectRowView: NSTableCellView {
         pathLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
         pathLabel.textColor = .secondaryLabelColor
         pathLabel.lineBreakMode = .byTruncatingMiddle
+        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         pathLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        currentBadgePill.wantsLayer = true
+        currentBadgePill.layer?.backgroundColor = NSColor(hex: 0x61AFEF, alpha: 0.20).cgColor
+        currentBadgePill.layer?.cornerRadius = 9
+        currentBadgePill.layer?.borderWidth = 0.5
+        currentBadgePill.layer?.borderColor = NSColor(hex: 0x61AFEF, alpha: 0.40).cgColor
+        currentBadgePill.setContentHuggingPriority(.required, for: .horizontal)
+        currentBadgePill.setContentCompressionResistancePriority(.required, for: .horizontal)
+        currentBadgePill.translatesAutoresizingMaskIntoConstraints = false
 
         currentBadge.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
         currentBadge.textColor = NSColor(hex: 0x61AFEF)
-        currentBadge.wantsLayer = true
-        currentBadge.layer?.backgroundColor = NSColor(hex: 0x61AFEF, alpha: 0.20).cgColor
-        currentBadge.layer?.cornerRadius = 8
-        currentBadge.layer?.borderWidth = 0.5
-        currentBadge.layer?.borderColor = NSColor(hex: 0x61AFEF, alpha: 0.40).cgColor
         currentBadge.alignment = .center
         currentBadge.setContentHuggingPriority(.required, for: .horizontal)
+        currentBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
         currentBadge.translatesAutoresizingMaskIntoConstraints = false
+        currentBadgePill.addSubview(currentBadge)
 
         for btn in [newWindowBtn, removeBtn] {
             btn.applyLiquidGlassStyle(controlSize: .small, fontSize: 10.5, fixedHeight: 22, circular: true)
@@ -185,13 +269,24 @@ final class ProjectRowView: NSTableCellView {
         removeBtn.toolTip = "Remove from Recent Projects"
         removeBtn.action = #selector(removeClicked)
 
+        trailingStack.orientation = .horizontal
+        trailingStack.alignment = .centerY
+        trailingStack.spacing = 6
+        trailingStack.detachesHiddenViews = true
+        trailingStack.setContentHuggingPriority(.required, for: .horizontal)
+        trailingStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        trailingStack.translatesAutoresizingMaskIntoConstraints = false
+        trailingStack.addArrangedSubview(currentBadgePill)
+        trailingStack.addArrangedSubview(newWindowBtn)
+        trailingStack.addArrangedSubview(removeBtn)
+
         addSubview(iconView)
         addSubview(nameLabel)
         addSubview(tintDot)
         addSubview(pathLabel)
-        addSubview(currentBadge)
-        addSubview(newWindowBtn)
-        addSubview(removeBtn)
+        addSubview(trailingStack)
+
+        nameTrailingConstraint = nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingStack.leadingAnchor, constant: -8)
 
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
@@ -201,7 +296,7 @@ final class ProjectRowView: NSTableCellView {
 
             nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: currentBadge.leadingAnchor, constant: -22),
+            nameTrailingConstraint,
 
             tintDot.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: 6),
             tintDot.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
@@ -210,27 +305,31 @@ final class ProjectRowView: NSTableCellView {
 
             pathLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
             pathLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: newWindowBtn.leadingAnchor, constant: -8),
+            pathLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingStack.leadingAnchor, constant: -8),
 
-            removeBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            removeBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
-            removeBtn.widthAnchor.constraint(equalToConstant: 22),
-            removeBtn.heightAnchor.constraint(equalToConstant: 22),
+            currentBadgePill.heightAnchor.constraint(equalToConstant: 18),
+            currentBadge.leadingAnchor.constraint(equalTo: currentBadgePill.leadingAnchor, constant: 8),
+            currentBadge.trailingAnchor.constraint(equalTo: currentBadgePill.trailingAnchor, constant: -8),
+            currentBadge.centerYAnchor.constraint(equalTo: currentBadgePill.centerYAnchor),
 
-            newWindowBtn.trailingAnchor.constraint(equalTo: removeBtn.leadingAnchor, constant: -4),
-            newWindowBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
-            newWindowBtn.widthAnchor.constraint(equalToConstant: 22),
-            newWindowBtn.heightAnchor.constraint(equalToConstant: 22),
-
-            currentBadge.trailingAnchor.constraint(equalTo: newWindowBtn.leadingAnchor, constant: -8),
-            currentBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
-            currentBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 50)
+            trailingStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            trailingStack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        projectURL = nil
+        isProjectAvailable = true
+        onOpenInNewWindow = nil
+        onRemove = nil
+        isHovered = false
     }
 
     func configure(with project: RecentProject, isCurrent: Bool) {
         self.projectURL = project.url
         let available = project.exists
+        self.isProjectAvailable = available
         let symbolName = available ? "folder.fill" : "questionmark.folder"
         iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Folder")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .medium))
@@ -241,11 +340,19 @@ final class ProjectRowView: NSTableCellView {
         if let tint = ProjectTintStore.shared.tint(for: project.url) {
             tintDot.layer?.backgroundColor = tint.baseColor.cgColor
             tintDot.isHidden = false
+            nameTrailingConstraint.constant = -22
         } else {
             tintDot.isHidden = true
+            nameTrailingConstraint.constant = -8
         }
-        currentBadge.isHidden = !isCurrent
+        currentBadgePill.isHidden = !isCurrent
+        refreshHoverState()
         updateHoverAppearance()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refreshHoverState()
     }
 
     override func updateTrackingAreas() {
@@ -259,11 +366,16 @@ final class ProjectRowView: NSTableCellView {
         )
         addTrackingArea(area)
         trackingArea = area
+        refreshHoverState()
     }
 
     override func resetCursorRects() {
         super.resetCursorRects()
         addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.pointingHand.set()
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -275,9 +387,21 @@ final class ProjectRowView: NSTableCellView {
         isHovered = false
     }
 
+    private func refreshHoverState() {
+        guard let window = window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor else {
+            if isHovered { isHovered = false }
+            return
+        }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let inside = visibleRect.contains(point)
+        if isHovered != inside {
+            isHovered = inside
+        }
+    }
+
     private func updateHoverAppearance() {
         layer?.backgroundColor = isHovered ? NSColor(white: 1.0, alpha: 0.08).cgColor : NSColor.clear.cgColor
-        newWindowBtn.isHidden = !isHovered
+        newWindowBtn.isHidden = !isHovered || !isProjectAvailable
         removeBtn.isHidden = !isHovered
     }
 
@@ -391,7 +515,9 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         clearBtn.translatesAutoresizingMaskIntoConstraints = false
 
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("RecentWelcomeCol"))
+        col.resizingMask = .autoresizingMask
         tableView.addTableColumn(col)
+        tableView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         tableView.headerView = nil
         tableView.backgroundColor = .clear
         tableView.rowHeight = 50
@@ -533,11 +659,11 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
         let aiSection = makeCommandSection(
             title: "AI Command (✨)",
             field: aiCommandField,
-            placeholder: "e.g. claude or agy init",
+            placeholder: "e.g. claude or agy --remote-control",
             suggestionRows: [
                 [
                     ("Claude: claude", "claude"),
-                    ("Antigravity: agy init", "agy init")
+                    ("Antigravity: agy --remote-control", "agy --remote-control")
                 ]
             ],
             suggestionAction: #selector(applyAISuggestion(_:))
@@ -851,6 +977,18 @@ final class RecentProjectsView: NSView, NSTableViewDataSource, NSTableViewDelega
     }
 }
 
+private final class ProjectManagerTableRowView: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let path = NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8)
+        NSColor(hex: 0x61AFEF, alpha: 0.20).setFill()
+        path.fill()
+        NSColor(hex: 0x61AFEF, alpha: 0.42).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+}
+
 /// Floating Project Manager switcher accessible anytime (`⌥⌘P` or button/menu),
 /// letting users filter, open/switch, open in a new window, or remove recent projects.
 final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
@@ -889,7 +1027,7 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
             queue: .main
         ) { [weak self] _ in
             guard let self = self, !self.isHidden else { return }
-            self.reloadAndFilter()
+            self.reloadAndFilter(preserveSelection: true)
         }
         tintObserver = NotificationCenter.default.addObserver(
             forName: ProjectTintStore.didChangeNotification,
@@ -938,7 +1076,9 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
         let separator = LiquidGlassChrome.makeSeparator()
 
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ProjectManagerCol"))
+        col.resizingMask = .autoresizingMask
         tableView.addTableColumn(col)
+        tableView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         tableView.headerView = nil
         tableView.backgroundColor = .clear
         tableView.rowHeight = rowHeight
@@ -1010,15 +1150,21 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
 
     func closeManager() {
         isHidden = true
+        tableView.enumerateAvailableRowViews { rowView, _ in
+            if let cell = rowView.view(atColumn: 0) as? ProjectRowView {
+                cell.prepareForReuse()
+            }
+        }
         onClose?()
     }
 
-    private func reloadAndFilter() {
+    private func reloadAndFilter(preserveSelection: Bool = false) {
+        let previousSelectedRow = tableView.selectedRow
         allProjects = RecentProjectsStore.shared.allProjects()
-        updateFilter(searchField.stringValue)
+        updateFilter(searchField.stringValue, preferredRow: preserveSelection ? previousSelectedRow : nil)
     }
 
-    private func updateFilter(_ query: String) {
+    private func updateFilter(_ query: String, preferredRow: Int? = nil) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if trimmed.isEmpty {
             filtered = allProjects
@@ -1030,11 +1176,19 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
         emptyLabel.isHidden = !filtered.isEmpty
         tableView.reloadData()
         let visibleCount = max(1, min(maxVisibleRows, filtered.count))
-        heightConstraint.constant = CGFloat(visibleCount) * rowHeight
+        let rowStep = rowHeight + tableView.intercellSpacing.height
+        heightConstraint.constant = CGFloat(visibleCount) * rowStep
         if !filtered.isEmpty {
-            let initialRow = (filtered.count > 1 && filtered[0].url == currentProjectURL) ? 1 : 0
-            tableView.selectRowIndexes(IndexSet(integer: initialRow), byExtendingSelection: false)
-            tableView.scrollRowToVisible(initialRow)
+            let targetRow: Int
+            if let preferredRow = preferredRow, preferredRow >= 0 {
+                targetRow = min(preferredRow, filtered.count - 1)
+            } else {
+                targetRow = (filtered.count > 1 && filtered[0].url == currentProjectURL) ? 1 : 0
+            }
+            tableView.selectRowIndexes(IndexSet(integer: targetRow), byExtendingSelection: false)
+            if preferredRow == nil {
+                tableView.scrollRowToVisible(targetRow)
+            }
         }
     }
 
@@ -1053,6 +1207,7 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
     private func activateProject(_ project: RecentProject, inNewWindow: Bool) {
         guard project.exists else {
             RecentProjectsStore.shared.remove(project.url)
+            window?.makeFirstResponder(searchField)
             return
         }
         closeManager()
@@ -1096,6 +1251,16 @@ final class ProjectManagerPanel: NSView, NSTextFieldDelegate, NSTableViewDataSou
     // MARK: - NSTableViewDataSource & NSTableViewDelegate
     func numberOfRows(in tableView: NSTableView) -> Int {
         return filtered.count
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let id = NSUserInterfaceItemIdentifier("ProjectManagerTableRow")
+        let rowView = (tableView.makeView(withIdentifier: id, owner: self) as? ProjectManagerTableRowView) ?? {
+            let v = ProjectManagerTableRowView()
+            v.identifier = id
+            return v
+        }()
+        return rowView
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {

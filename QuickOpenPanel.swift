@@ -29,9 +29,9 @@ final class QuickOpenPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     private let tableView = NSTableView()
     private var heightConstraint: NSLayoutConstraint!
 
-    private var entries: [QuickOpenEntry] = []
-    private var recentURLs: [URL] = []
-    private var filtered: [QuickOpenEntry] = []
+    private(set) var entries: [QuickOpenEntry] = []
+    private(set) var recentURLs: [URL] = []
+    private(set) var filtered: [QuickOpenEntry] = []
     private let maxVisibleRows = 10
     private let rowHeight: CGFloat = 34
 
@@ -183,51 +183,13 @@ final class QuickOpenPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
     }
 
     // MARK: - Fast Subsequence Fuzzy Scoring
+    func setEntriesForTesting(_ entries: [QuickOpenEntry], query: String = "") {
+        self.entries = entries
+        updateFilter(query)
+    }
+
     private func updateFilter(_ query: String) {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if trimmed.isEmpty {
-            // Show recent files first, then folder entries
-            var seen = Set<URL>()
-            var result: [QuickOpenEntry] = []
-            for r in recentURLs {
-                if let match = entries.first(where: { $0.url.standardizedFileURL == r }) {
-                    result.append(match)
-                    seen.insert(match.url)
-                } else if FileManager.default.fileExists(atPath: r.path) {
-                    let entry = QuickOpenEntry(url: r, basePath: "")
-                    result.append(entry)
-                    seen.insert(r)
-                }
-                if result.count >= 50 { break }
-            }
-            for e in entries where !seen.contains(e.url) {
-                result.append(e)
-                if result.count >= 50 { break }
-            }
-            filtered = result
-        } else {
-            let queryBytes = Array(trimmed.utf8)
-            var scored: [(entry: QuickOpenEntry, score: Int)] = []
-            scored.reserveCapacity(64)
-
-            let recentSet = Dictionary(uniqueKeysWithValues: recentURLs.enumerated().map { ($1, 25 - $0) })
-
-            for entry in entries {
-                if let nameScore = fuzzyScore(query: queryBytes, target: entry.lowerFileNameBytes) {
-                    let recencyBonus = (recentSet[entry.url.standardizedFileURL] ?? 0) * 15
-                    scored.append((entry, nameScore * 3 + recencyBonus))
-                } else if let pathScore = fuzzyScore(query: queryBytes, target: entry.lowerPathBytes) {
-                    let recencyBonus = (recentSet[entry.url.standardizedFileURL] ?? 0) * 15
-                    scored.append((entry, pathScore + recencyBonus))
-                }
-            }
-
-            scored.sort {
-                if $0.score != $1.score { return $0.score > $1.score }
-                return $0.entry.fileName.count < $1.entry.fileName.count
-            }
-            filtered = scored.prefix(50).map { $0.entry }
-        }
+        filtered = Self.filterEntries(entries, recentURLs: recentURLs, query: query)
 
         tableView.reloadData()
         let visibleCount = min(maxVisibleRows, filtered.count)
@@ -238,7 +200,59 @@ final class QuickOpenPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, 
         }
     }
 
-    private func fuzzyScore(query: [UInt8], target: [UInt8]) -> Int? {
+    static func filterEntries(
+        _ entries: [QuickOpenEntry],
+        recentURLs: [URL],
+        query: String,
+        limit: Int = 50,
+        fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+    ) -> [QuickOpenEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty {
+            var seen = Set<URL>()
+            var result: [QuickOpenEntry] = []
+            for r in recentURLs {
+                if let match = entries.first(where: { $0.url.standardizedFileURL == r }) {
+                    result.append(match)
+                    seen.insert(match.url)
+                } else if fileExists(r) {
+                    let entry = QuickOpenEntry(url: r, basePath: "")
+                    result.append(entry)
+                    seen.insert(r)
+                }
+                if result.count >= limit { break }
+            }
+            for e in entries where !seen.contains(e.url) {
+                result.append(e)
+                if result.count >= limit { break }
+            }
+            return result
+        }
+
+        let queryBytes = Array(trimmed.utf8)
+        var scored: [(entry: QuickOpenEntry, score: Int)] = []
+        scored.reserveCapacity(64)
+
+        let recentSet = Dictionary(uniqueKeysWithValues: recentURLs.enumerated().map { ($1, 25 - $0) })
+
+        for entry in entries {
+            if let nameScore = fuzzyScore(query: queryBytes, target: entry.lowerFileNameBytes) {
+                let recencyBonus = (recentSet[entry.url.standardizedFileURL] ?? 0) * 15
+                scored.append((entry, nameScore * 3 + recencyBonus))
+            } else if let pathScore = fuzzyScore(query: queryBytes, target: entry.lowerPathBytes) {
+                let recencyBonus = (recentSet[entry.url.standardizedFileURL] ?? 0) * 15
+                scored.append((entry, pathScore + recencyBonus))
+            }
+        }
+
+        scored.sort {
+            if $0.score != $1.score { return $0.score > $1.score }
+            return $0.entry.fileName.count < $1.entry.fileName.count
+        }
+        return Array(scored.prefix(limit).map { $0.entry })
+    }
+
+    static func fuzzyScore(query: [UInt8], target: [UInt8]) -> Int? {
         guard !query.isEmpty, query.count <= target.count else { return nil }
         var qi = 0
         var score = 0

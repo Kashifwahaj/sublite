@@ -1,5 +1,45 @@
 import AppKit
 
+enum HTMLBrowserTarget: String {
+    case external = "external"
+    case internalWebView = "internal"
+}
+
+final class ProjectBrowserTargetStore {
+    static let shared = ProjectBrowserTargetStore()
+    private let defaultsKey = "SubLite.ProjectHTMLBrowserTargets"
+    private let globalFallbackKey = "SubLite.DefaultHTMLBrowserTarget"
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func target(for folderURL: URL?) -> HTMLBrowserTarget {
+        if let path = folderURL?.standardizedFileURL.path,
+           let map = defaults.dictionary(forKey: defaultsKey) as? [String: String],
+           let raw = map[path],
+           let target = HTMLBrowserTarget(rawValue: raw) {
+            return target
+        }
+        if let raw = defaults.string(forKey: globalFallbackKey),
+           let target = HTMLBrowserTarget(rawValue: raw) {
+            return target
+        }
+        return .external
+    }
+
+    func setTarget(_ target: HTMLBrowserTarget, for folderURL: URL?) {
+        if let path = folderURL?.standardizedFileURL.path {
+            var map = (defaults.dictionary(forKey: defaultsKey) as? [String: String]) ?? [:]
+            map[path] = target.rawValue
+            defaults.set(map, forKey: defaultsKey)
+        } else {
+            defaults.set(target.rawValue, forKey: globalFallbackKey)
+        }
+    }
+}
+
 final class DropContainerView: NSView {
     var onDropURLs: (([URL]) -> Void)?
 
@@ -105,13 +145,13 @@ final class EditorTextView: NSTextView {
 }
 
 final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate {
-    private let splitView = NSSplitView()
-    private let rightSplitView = NSSplitView()
-    private let editorPreviewSplitView = NSSplitView()
+    private let splitView = PaneSplitView()
+    private let rightSplitView = PaneSplitView()
+    private let editorPreviewSplitView = PaneSplitView()
     private let fileTree = FileTreeController()
     private let editorScrollView = NSScrollView()
-    private let textView = EditorTextView(usingTextLayoutManager: false)
-    private let findBar = FindReplaceBar()
+    let textView = EditorTextView(usingTextLayoutManager: false)
+    let findBar = FindReplaceBar()
     private let markdownPreviewView = MarkdownPreviewView()
     private let terminalView = TerminalView()
     private var lineNumberView: LineNumberRulerView!
@@ -143,21 +183,22 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let pathLabel = NSTextField(labelWithString: "Untitled")
     private let cursorLabel = NSTextField(labelWithString: "Ln 1, Col 1")
     private let langPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let encodingLabel = NSTextField(labelWithString: "|  UTF-8")
-    private let previewBtn = HandCursorButton(title: "Preview", target: nil, action: nil)
-    private let webViewBtn = HandCursorButton(title: "WebView", target: nil, action: nil)
-    private let terminalBtn = HandCursorButton(title: "Terminal", target: nil, action: nil)
-    private let editorBtn = HandCursorButton(title: "Editor", target: nil, action: nil)
+    private let encodingLabel = NSTextField(labelWithString: "UTF-8")
+    private let previewBtn = HandCursorButton(image: NSImage(), target: nil, action: nil)
+    private let webViewBtn = HandCursorButton(image: NSImage(), target: nil, action: nil)
+    private let terminalBtn = HandCursorButton(image: NSImage(), target: nil, action: nil)
+    private let editorBtn = HandCursorButton(image: NSImage(), target: nil, action: nil)
     private let editorCloseBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Editor")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)) ?? NSImage(),
         target: nil,
         action: nil
     )
-    private let terminalDockBtn = HandCursorButton(title: "Term: Right", target: nil, action: nil)
-    private let sidebarSideBtn = HandCursorButton(title: "Sidebar: Left", target: nil, action: nil)
-    private let wrapBtn = HandCursorButton(title: "Wrap: Off", target: nil, action: nil)
+    private let terminalDockBtn = HandCursorButton(image: NSImage(), target: nil, action: nil)
+    private let sidebarSideBtn = HandCursorButton(image: NSImage(), target: nil, action: nil)
+    private let wrapBtn = HandCursorButton(image: NSImage(), target: nil, action: nil)
     private let openInBrowserBtn = HandCursorButton(title: "Open in Browser", target: nil, action: nil)
+    private let htmlBrowserTargetBtn = HandCursorButton(image: NSImage(), target: nil, action: nil)
     private let topOpenFolderBtn = HandCursorButton(title: "Open Folder", target: nil, action: nil)
     private let topOpenFileBtn = HandCursorButton(title: "Open File", target: nil, action: nil)
     private let editorDragHandle = DragGripView(tooltip: "Drag Editor to Reposition")
@@ -240,9 +281,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     private(set) var currentFileURL: URL?
     private(set) var currentFolderURL: URL?
-    private var currentLanguage: CodeLanguage = .plainText
-    private var isDirty = false
-    private var fontSize: CGFloat = {
+    private(set) var currentLanguage: CodeLanguage = .plainText
+    private(set) var isDirty = false
+    private(set) var fontSize: CGFloat = {
         let saved = UserDefaults.standard.double(forKey: "SubLite.EditorFontSize")
         return saved > 0 ? min(36, max(9, CGFloat(saved))) : 13
     }()
@@ -258,8 +299,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private var watchedGitDirURL: URL?
     private var gitDirWatcher: DispatchSourceFileSystemObject?
     private var windowActiveObserver: NSObjectProtocol?
-    private var searchMatches: [NSRange] = []
-    private var currentMatchIndex = -1
+    private(set) var searchMatches: [NSRange] = []
+    private(set) var currentMatchIndex = -1
     private var findBarHeightConstraint: NSLayoutConstraint!
 
     init() {
@@ -304,6 +345,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private func setupUI() {
         guard let window = window else { return }
         let root = DropContainerView(frame: window.contentView!.bounds)
+        root.wantsLayer = true
+        root.layer?.backgroundColor = Theme.statusBg.cgColor
         root.onDropURLs = { [weak self] urls in self?.handleIncomingURLs(urls) }
         window.contentView = root
 
@@ -368,6 +411,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         let rightPane = NSView()
         rightPane.wantsLayer = true
         rightPane.layer?.backgroundColor = Theme.background.cgColor
+        LiquidGlassChrome.applyPaneStyle(rightPane, cornerRadius: 10)
         editorScrollView.translatesAutoresizingMaskIntoConstraints = false
         findBar.translatesAutoresizingMaskIntoConstraints = false
         findBar.isHidden = true
@@ -445,8 +489,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         // Editor + Markdown Preview split
         markdownPreviewView.isHidden = true
+        LiquidGlassChrome.applyPaneStyle(markdownPreviewView, cornerRadius: 10)
         editorPreviewSplitView.wantsLayer = true
-        editorPreviewSplitView.layer?.backgroundColor = Theme.background.cgColor
+        editorPreviewSplitView.layer?.backgroundColor = NSColor.clear.cgColor
         editorPreviewSplitView.isVertical = true
         editorPreviewSplitView.dividerStyle = .thin
         editorPreviewSplitView.delegate = self
@@ -457,7 +502,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
         // Right split: Editor/Preview Area + Integrated Terminal(s) (Bottom, Right, Left, or Top)
         terminalView.onClose = { [weak self] in self?.toggleTerminal() }
-        terminalView.onSplitPane = { [weak self] in self?.addSplitTerminalPane() }
+        terminalView.onSplitPane = { [weak self] in
+            guard let self = self else { return }
+            self.addSplitTerminalPane(after: self.terminalView)
+        }
         terminalView.onDragMoved = { [weak self] event in
             guard let self = self else { return }
             self.updateDropPreview(for: event, pane: self.terminalView)
@@ -468,7 +516,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         terminalView.isHidden = false
 
         rightSplitView.wantsLayer = true
-        rightSplitView.layer?.backgroundColor = Theme.background.cgColor
+        rightSplitView.layer?.backgroundColor = NSColor.clear.cgColor
         rightSplitView.isVertical = true
         rightSplitView.dividerStyle = .thin
         rightSplitView.delegate = self
@@ -502,9 +550,15 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         statusBar.layer?.backgroundColor = Theme.statusBg.cgColor
         statusBar.translatesAutoresizingMaskIntoConstraints = false
 
+        let statusTopBorder = NSView()
+        statusTopBorder.wantsLayer = true
+        statusTopBorder.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.08).cgColor
+        statusTopBorder.translatesAutoresizingMaskIntoConstraints = false
+        statusBar.addSubview(statusTopBorder)
+
         for lbl in [cursorLabel, encodingLabel] {
-            lbl.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-            lbl.textColor = NSColor(white: 0.78, alpha: 1.0)
+            lbl.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+            lbl.textColor = NSColor(white: 0.68, alpha: 1.0)
             lbl.translatesAutoresizingMaskIntoConstraints = false
             statusBar.addSubview(lbl)
         }
@@ -537,12 +591,18 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         leftStatusStack.translatesAutoresizingMaskIntoConstraints = false
         leftStatusStack.addArrangedSubview(pathLabel)
         leftStatusStack.addArrangedSubview(gitBranchView)
+        leftStatusStack.addArrangedSubview(htmlBrowserTargetBtn)
         statusBar.addSubview(leftStatusStack)
 
         for btn in [previewBtn, sidebarSideBtn, wrapBtn, editorBtn, webViewBtn, terminalBtn, terminalDockBtn] {
             btn.isBordered = false
-            btn.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-            btn.contentTintColor = NSColor(white: 0.78, alpha: 1.0)
+            btn.imagePosition = .imageOnly
+            btn.imageScaling = .scaleProportionallyDown
+            btn.wantsLayer = true
+            btn.layer?.cornerRadius = 5
+            btn.layer?.cornerCurve = .continuous
+            btn.layer?.backgroundColor = NSColor.clear.cgColor
+            btn.contentTintColor = NSColor(white: 0.68, alpha: 1.0)
             btn.target = self
             btn.translatesAutoresizingMaskIntoConstraints = false
             statusBar.addSubview(btn)
@@ -556,6 +616,23 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         webViewBtn.toolTip = "Toggle WebView (Right-click to launch another)"
         terminalBtn.action = #selector(terminalButtonClicked)
         terminalDockBtn.action = #selector(terminalDockButtonClicked)
+
+        func makeStatusDivider() -> NSView {
+            let div = NSView()
+            div.wantsLayer = true
+            div.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.10).cgColor
+            div.translatesAutoresizingMaskIntoConstraints = false
+            statusBar.addSubview(div)
+            NSLayoutConstraint.activate([
+                div.widthAnchor.constraint(equalToConstant: 1),
+                div.heightAnchor.constraint(equalToConstant: 12),
+                div.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+            ])
+            return div
+        }
+        let toolsPaneDivider = makeStatusDivider()
+        let paneInfoDivider = makeStatusDivider()
+        let langEncodingDivider = makeStatusDivider()
 
         langPopup.isBordered = false
         langPopup.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
@@ -577,6 +654,21 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         hideBottomBarBtn.action = #selector(hideBottomBarButtonClicked)
         hideBottomBarBtn.translatesAutoresizingMaskIntoConstraints = false
         statusBar.addSubview(hideBottomBarBtn)
+
+        htmlBrowserTargetBtn.isBordered = false
+        htmlBrowserTargetBtn.imagePosition = .imageOnly
+        htmlBrowserTargetBtn.imageScaling = .scaleProportionallyDown
+        htmlBrowserTargetBtn.wantsLayer = true
+        htmlBrowserTargetBtn.layer?.cornerRadius = 5
+        htmlBrowserTargetBtn.layer?.cornerCurve = .continuous
+        htmlBrowserTargetBtn.target = self
+        htmlBrowserTargetBtn.action = #selector(htmlBrowserTargetButtonClicked)
+        htmlBrowserTargetBtn.isHidden = true
+        htmlBrowserTargetBtn.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            htmlBrowserTargetBtn.widthAnchor.constraint(equalToConstant: 24),
+            htmlBrowserTargetBtn.heightAnchor.constraint(equalToConstant: 20)
+        ])
 
         projectTintBtn.isBordered = false
         projectTintBtn.imagePosition = .imageOnly
@@ -602,20 +694,25 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         encodingTrailingToHideBtnConstraint = encodingLabel.trailingAnchor.constraint(equalTo: hideBottomBarBtn.leadingAnchor, constant: -8)
 
         NSLayoutConstraint.activate([
+            statusTopBorder.topAnchor.constraint(equalTo: statusBar.topAnchor),
+            statusTopBorder.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor),
+            statusTopBorder.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor),
+            statusTopBorder.heightAnchor.constraint(equalToConstant: 1),
+
             leftStatusStack.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
             leftStatusStack.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
             pathLabelTrailingToSidebarConstraint,
             gitBranchLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
 
-            hideBottomBarBtn.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -8),
+            hideBottomBarBtn.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
             hideBottomBarBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            hideBottomBarBtn.widthAnchor.constraint(equalToConstant: 18),
-            hideBottomBarBtn.heightAnchor.constraint(equalToConstant: 18),
+            hideBottomBarBtn.widthAnchor.constraint(equalToConstant: 20),
+            hideBottomBarBtn.heightAnchor.constraint(equalToConstant: 20),
 
             projectTintBtn.trailingAnchor.constraint(equalTo: hideBottomBarBtn.leadingAnchor, constant: -6),
             projectTintBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            projectTintBtn.widthAnchor.constraint(equalToConstant: 18),
-            projectTintBtn.heightAnchor.constraint(equalToConstant: 18),
+            projectTintBtn.widthAnchor.constraint(equalToConstant: 20),
+            projectTintBtn.heightAnchor.constraint(equalToConstant: 20),
 
             projectTintDot.widthAnchor.constraint(equalToConstant: 6),
             projectTintDot.heightAnchor.constraint(equalToConstant: 6),
@@ -625,32 +722,52 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             encodingTrailingToHideBtnConstraint,
             encodingLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
-            langPopup.trailingAnchor.constraint(equalTo: encodingLabel.leadingAnchor, constant: -4),
+            langEncodingDivider.trailingAnchor.constraint(equalTo: encodingLabel.leadingAnchor, constant: -8),
+
+            langPopup.trailingAnchor.constraint(equalTo: langEncodingDivider.leadingAnchor, constant: -4),
             langPopup.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
-            cursorLabel.trailingAnchor.constraint(equalTo: langPopup.leadingAnchor, constant: -16),
+            cursorLabel.trailingAnchor.constraint(equalTo: langPopup.leadingAnchor, constant: -10),
             cursorLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
-            terminalDockBtn.trailingAnchor.constraint(equalTo: cursorLabel.leadingAnchor, constant: -12),
+            paneInfoDivider.trailingAnchor.constraint(equalTo: cursorLabel.leadingAnchor, constant: -10),
+
+            terminalDockBtn.trailingAnchor.constraint(equalTo: paneInfoDivider.leadingAnchor, constant: -8),
             terminalDockBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            terminalDockBtn.widthAnchor.constraint(equalToConstant: 24),
+            terminalDockBtn.heightAnchor.constraint(equalToConstant: 20),
 
-            terminalBtn.trailingAnchor.constraint(equalTo: terminalDockBtn.leadingAnchor, constant: -10),
+            terminalBtn.trailingAnchor.constraint(equalTo: terminalDockBtn.leadingAnchor, constant: -4),
             terminalBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            terminalBtn.widthAnchor.constraint(equalToConstant: 24),
+            terminalBtn.heightAnchor.constraint(equalToConstant: 20),
 
-            webViewBtn.trailingAnchor.constraint(equalTo: terminalBtn.leadingAnchor, constant: -10),
+            webViewBtn.trailingAnchor.constraint(equalTo: terminalBtn.leadingAnchor, constant: -4),
             webViewBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            webViewBtn.widthAnchor.constraint(equalToConstant: 24),
+            webViewBtn.heightAnchor.constraint(equalToConstant: 20),
 
-            editorBtn.trailingAnchor.constraint(equalTo: webViewBtn.leadingAnchor, constant: -10),
+            editorBtn.trailingAnchor.constraint(equalTo: webViewBtn.leadingAnchor, constant: -4),
             editorBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            editorBtn.widthAnchor.constraint(equalToConstant: 24),
+            editorBtn.heightAnchor.constraint(equalToConstant: 20),
 
-            sidebarSideBtn.trailingAnchor.constraint(equalTo: wrapBtn.leadingAnchor, constant: -12),
-            sidebarSideBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            toolsPaneDivider.trailingAnchor.constraint(equalTo: editorBtn.leadingAnchor, constant: -8),
 
-            wrapBtn.trailingAnchor.constraint(equalTo: editorBtn.leadingAnchor, constant: -12),
+            wrapBtn.trailingAnchor.constraint(equalTo: toolsPaneDivider.leadingAnchor, constant: -8),
             wrapBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            wrapBtn.widthAnchor.constraint(equalToConstant: 24),
+            wrapBtn.heightAnchor.constraint(equalToConstant: 20),
 
-            previewBtn.trailingAnchor.constraint(equalTo: sidebarSideBtn.leadingAnchor, constant: -12),
-            previewBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+            sidebarSideBtn.trailingAnchor.constraint(equalTo: wrapBtn.leadingAnchor, constant: -4),
+            sidebarSideBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            sidebarSideBtn.widthAnchor.constraint(equalToConstant: 24),
+            sidebarSideBtn.heightAnchor.constraint(equalToConstant: 20),
+
+            previewBtn.trailingAnchor.constraint(equalTo: sidebarSideBtn.leadingAnchor, constant: -4),
+            previewBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            previewBtn.widthAnchor.constraint(equalToConstant: 24),
+            previewBtn.heightAnchor.constraint(equalToConstant: 20)
         ])
 
         root.addSubview(splitView)
@@ -729,7 +846,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         projectManagerWidth.priority = .defaultHigh
 
         let topContentAnchor = (window.contentLayoutGuide as? NSLayoutGuide)?.topAnchor ?? root.topAnchor
-        statusBarHeightConstraint = statusBar.heightAnchor.constraint(equalToConstant: 24)
+        statusBarHeightConstraint = statusBar.heightAnchor.constraint(equalToConstant: 28)
         NSLayoutConstraint.activate([
             titlebarVibrancy.topAnchor.constraint(equalTo: root.topAnchor),
             titlebarVibrancy.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -759,10 +876,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             projectManagerPanel.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
             projectManagerPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: 340),
 
-            splitView.topAnchor.constraint(equalTo: topContentAnchor),
-            splitView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            splitView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            splitView.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            splitView.topAnchor.constraint(equalTo: topContentAnchor, constant: 4),
+            splitView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
+            splitView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
+            splitView.bottomAnchor.constraint(equalTo: statusBar.topAnchor, constant: -4),
 
             recentProjectsView.topAnchor.constraint(equalTo: topContentAnchor),
             recentProjectsView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -880,6 +997,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     // MARK: - Lifecycle Cleanup
     func prepareForClose() {
+        saveCurrentFolderSessionState()
         tintPopover?.close()
         tintPopover = nil
         ProjectTintColorPanelCoordinator.shared.detach(owner: self)
@@ -1163,6 +1281,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     func newFile() {
         enterWorkspaceIfNeeded()
+        if editorPreviewSplitView.isHidden {
+            editorPreviewSplitView.isHidden = false
+            redistributeRightSplit()
+        }
         currentFileURL = nil
         currentLanguage = .plainText
         isDirty = false
@@ -1171,19 +1293,13 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         highlightedLargeFileRange = nil
         textView.string = ""
         lineNumberView.invalidateLineCache()
+        saveCurrentFolderSessionState()
         updateChrome()
         window?.makeFirstResponder(textView)
     }
 
     func openFile(_ url: URL, line: Int? = nil, column: Int? = nil, matchLength: Int? = nil) {
-        enterWorkspaceIfNeeded()
-        if editorPreviewSplitView.isHidden {
-            editorPreviewSplitView.isHidden = false
-            rightSplitView.adjustSubviews()
-            if !terminalView.isHidden {
-                positionTerminalHalf()
-            }
-        }
+        ensureEditorVisible()
         do {
             let content: String
             if let utf8 = try? String(contentsOf: url, encoding: .utf8) {
@@ -1216,6 +1332,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             }
             applyHighlighting(resetFullBaseAttributes: true)
             textView.needsDisplay = true
+            saveCurrentFolderSessionState()
             updateChrome()
             if hasPreviewableFileOpen && !markdownPreviewView.isHidden {
                 updatePreview(resetScroll: true)
@@ -1227,7 +1344,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
     }
 
-    private func selectLocation(line: Int, column: Int, length: Int) {
+    func selectLocation(line: Int, column: Int, length: Int) {
         let nsString = textView.string as NSString
         let totalLength = nsString.length
         var currentLine = 1
@@ -1255,7 +1372,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     func openFolder(_ url: URL) {
         let standardized = url.standardizedFileURL
         let isSwitchingFolder = (currentFolderURL != nil && currentFolderURL != standardized)
+        let isNewOrSwitchedFolder = (currentFolderURL == nil || isSwitchingFolder)
         if isSwitchingFolder {
+            saveCurrentFolderSessionState()
             tintPopover?.close()
             ProjectTintColorPanelCoordinator.shared.detach(owner: self)
             autoSaveWorkItem?.cancel()
@@ -1284,7 +1403,42 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             terminalView.setWorkingDirectory(standardized)
         }
         applyProjectTint()
+        if isNewOrSwitchedFolder {
+            restoreFolderSessionState(for: standardized)
+        }
         updateChrome()
+    }
+
+    private func saveCurrentFolderSessionState() {
+        guard let folderURL = currentFolderURL else { return }
+        let state = FolderSessionState(
+            lastFilePath: currentFileURL?.standardizedFileURL.path,
+            isEditorHidden: editorPreviewSplitView.isHidden
+        )
+        FolderSessionStore.shared.setState(state, for: folderURL)
+    }
+
+    private func restoreFolderSessionState(for folderURL: URL) {
+        let savedState = FolderSessionStore.shared.state(for: folderURL)
+        if let savedState = savedState,
+           !savedState.isEditorHidden,
+           let filePath = savedState.lastFilePath {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: filePath, isDirectory: &isDir), !isDir.boolValue {
+                openFile(URL(fileURLWithPath: filePath))
+                return
+            }
+        }
+
+        editorPreviewSplitView.isHidden = true
+        if terminalView.isHidden && extraTerminals.isEmpty && webViewPanes.isEmpty {
+            terminalView.isHidden = false
+        }
+        redistributeRightSplit()
+        if !terminalView.isHidden {
+            terminalView.ensureStarted(in: folderURL)
+            terminalView.focusTerminal()
+        }
     }
 
     @objc func openFileDialog() {
@@ -1335,7 +1489,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     func toggleSidebarSide() {
         isSidebarOnRight.toggle()
-        sidebarSideBtn.title = isSidebarOnRight ? "Sidebar: Right" : "Sidebar: Left"
+        updateStatusBarButtons()
         splitView.removeArrangedSubview(fileTree.containerView)
         splitView.removeArrangedSubview(rightSplitView)
         if isSidebarOnRight {
@@ -1408,9 +1562,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     private func updatePreviewButtonAppearance() {
-        previewBtn.contentTintColor = markdownPreviewView.isHidden
-            ? NSColor(white: 0.78, alpha: 1.0)
-            : NSColor(hex: 0x61AFEF)
+        updateStatusBarButtons()
     }
 
     private func updatePreview(resetScroll: Bool = false) {
@@ -1445,23 +1597,54 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         toggleEditor()
     }
 
+    private func ensureEditorVisible() {
+        enterWorkspaceIfNeeded()
+        let wasHidden = editorPreviewSplitView.isHidden
+        if wasHidden {
+            editorPreviewSplitView.isHidden = false
+        }
+        if let rightPane = editorPreviewSplitView.arrangedSubviews.first, rightPane.isHidden {
+            rightPane.isHidden = false
+        }
+        let isCollapsed = rightSplitView.isSubviewCollapsed(editorPreviewSplitView)
+            || editorPreviewSplitView.bounds.width < 40
+            || editorPreviewSplitView.bounds.height < 40
+        if wasHidden || isCollapsed {
+            redistributeRightSplit()
+        } else {
+            refreshEditorPreviewSplitLayout()
+        }
+    }
+
     func toggleEditor() {
+        if !recentProjectsView.isHidden {
+            ensureEditorVisible()
+            window?.makeFirstResponder(textView)
+            saveCurrentFolderSessionState()
+            updateChrome()
+            return
+        }
         editorPreviewSplitView.isHidden.toggle()
         if editorPreviewSplitView.isHidden {
-            if terminalView.isHidden {
+            if terminalView.isHidden && extraTerminals.isEmpty && webViewPanes.isEmpty {
                 terminalView.isHidden = false
                 let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
                 terminalView.ensureStarted(in: dir)
             }
-            refreshRightSplitLayout()
-            terminalView.focusTerminal()
-        } else {
-            refreshRightSplitLayout()
+            redistributeRightSplit()
             if !terminalView.isHidden {
-                positionTerminalHalf()
+                terminalView.focusTerminal()
+            } else if let firstExtra = extraTerminals.first(where: { !$0.isHidden }) {
+                firstExtra.focusTerminal()
             }
+        } else {
+            if let rightPane = editorPreviewSplitView.arrangedSubviews.first, rightPane.isHidden {
+                rightPane.isHidden = false
+            }
+            redistributeRightSplit()
             window?.makeFirstResponder(textView)
         }
+        saveCurrentFolderSessionState()
         updateChrome()
     }
 
@@ -1487,21 +1670,21 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
         terminalView.isHidden.toggle()
         if !terminalView.isHidden {
-            if !editorPreviewSplitView.isHidden {
-                positionTerminalHalf()
-            } else {
-                refreshRightSplitLayout()
-            }
+            redistributeRightSplit()
             let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
             terminalView.ensureStarted(in: dir)
             terminalView.focusTerminal()
-        } else {
-            if editorPreviewSplitView.isHidden {
-                editorPreviewSplitView.isHidden = false
-            }
-            refreshRightSplitLayout()
             updateChrome()
-            window?.makeFirstResponder(textView)
+        } else {
+            if editorPreviewSplitView.isHidden && extraTerminals.isEmpty && webViewPanes.isEmpty {
+                editorPreviewSplitView.isHidden = false
+                saveCurrentFolderSessionState()
+            }
+            redistributeRightSplit()
+            updateChrome()
+            if !editorPreviewSplitView.isHidden {
+                window?.makeFirstResponder(textView)
+            }
         }
     }
 
@@ -1512,11 +1695,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             redistributeRightSplit()
         } else if terminalView.isHidden {
             terminalView.isHidden = false
-            if !editorPreviewSplitView.isHidden {
-                positionTerminalHalf()
-            } else {
-                refreshRightSplitLayout()
-            }
+            redistributeRightSplit()
         }
         terminalView.openSession(in: directory)
         terminalView.focusTerminal()
@@ -1544,7 +1723,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         applyTerminalDock(next)
     }
 
-    func addSplitTerminalPane() {
+    func addSplitTerminalPane(after sourcePane: TerminalView? = nil) {
+        if !recentProjectsView.isHidden {
+            recentProjectsView.isHidden = true
+        }
         let pane = TerminalView()
         pane.onClose = { [weak self, weak pane] in
             guard let self = self, let pane = pane else { return }
@@ -1552,9 +1734,16 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             self.rightSplitView.removeArrangedSubview(pane)
             pane.removeFromSuperview()
             self.extraTerminals.removeAll { $0 === pane }
+            if self.editorPreviewSplitView.isHidden && self.terminalView.isHidden && self.extraTerminals.isEmpty && self.webViewPanes.isEmpty {
+                self.editorPreviewSplitView.isHidden = false
+                self.saveCurrentFolderSessionState()
+            }
             self.redistributeRightSplit()
+            self.updateChrome()
         }
-        pane.onSplitPane = { [weak self] in self?.addSplitTerminalPane() }
+        pane.onSplitPane = { [weak self, weak pane] in
+            self?.addSplitTerminalPane(after: pane)
+        }
         pane.onDragMoved = { [weak self, weak pane] event in
             guard let self = self, let pane = pane else { return }
             self.updateDropPreview(for: event, pane: pane)
@@ -1563,8 +1752,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             self?.commitDropPreview()
         }
         extraTerminals.append(pane)
-        rightSplitView.addArrangedSubview(pane)
-        rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: rightSplitView.arrangedSubviews.count - 1)
+        if let sourcePane = sourcePane,
+           let idx = rightSplitView.arrangedSubviews.firstIndex(where: { $0 === sourcePane }) {
+            rightSplitView.insertArrangedSubview(pane, at: idx + 1)
+            rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: idx + 1)
+        } else {
+            rightSplitView.addArrangedSubview(pane)
+            rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: rightSplitView.arrangedSubviews.count - 1)
+        }
         let dir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
         pane.ensureStarted(in: dir)
         redistributeRightSplit()
@@ -1579,7 +1774,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
     }
 
-    func addWebViewPane(urlString: String? = nil) {
+    func addWebViewPane(urlString: String? = nil, after sourcePane: WebViewPane? = nil) {
         if !recentProjectsView.isHidden {
             recentProjectsView.isHidden = true
         }
@@ -1592,11 +1787,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             self.webViewPanes.removeAll { $0 === pane }
             if self.editorPreviewSplitView.isHidden && self.terminalView.isHidden && self.extraTerminals.isEmpty && self.webViewPanes.isEmpty {
                 self.editorPreviewSplitView.isHidden = false
+                self.saveCurrentFolderSessionState()
             }
             self.redistributeRightSplit()
             self.updateChrome()
         }
-        pane.onSplitPane = { [weak self] in self?.addWebViewPane() }
+        pane.onSplitPane = { [weak self, weak pane] in
+            self?.addWebViewPane(after: pane)
+        }
         pane.onDragMoved = { [weak self, weak pane] event in
             guard let self = self, let pane = pane else { return }
             self.updateDropPreview(for: event, pane: pane)
@@ -1605,8 +1803,14 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             self?.commitDropPreview()
         }
         webViewPanes.append(pane)
-        rightSplitView.addArrangedSubview(pane)
-        rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: rightSplitView.arrangedSubviews.count - 1)
+        if let sourcePane = sourcePane,
+           let idx = rightSplitView.arrangedSubviews.firstIndex(where: { $0 === sourcePane }) {
+            rightSplitView.insertArrangedSubview(pane, at: idx + 1)
+            rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: idx + 1)
+        } else {
+            rightSplitView.addArrangedSubview(pane)
+            rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: rightSplitView.arrangedSubviews.count - 1)
+        }
         redistributeRightSplit()
         updateChrome()
         if let urlString = urlString {
@@ -1626,22 +1830,51 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         webViewPanes.removeAll()
         if editorPreviewSplitView.isHidden && terminalView.isHidden && extraTerminals.isEmpty {
             editorPreviewSplitView.isHidden = false
+            saveCurrentFolderSessionState()
         }
         redistributeRightSplit()
         updateChrome()
     }
 
     private func redistributeRightSplit() {
-        refreshRightSplitLayout()
-        let visible = rightSplitView.arrangedSubviews.filter { !$0.isHidden }
-        guard visible.count > 1 else { return }
+        rightSplitView.layoutSubtreeIfNeeded()
+        let arranged = rightSplitView.arrangedSubviews
+        let visible = arranged.filter { !$0.isHidden }
+        let visibleCount = visible.count
+        guard visibleCount > 0 else {
+            refreshRightSplitLayout()
+            return
+        }
+        if visibleCount == 1 {
+            if let onlyView = visible.first, rightSplitView.bounds.width > 0, rightSplitView.bounds.height > 0 {
+                if rightSplitView.isSubviewCollapsed(onlyView) || onlyView.frame.width < 10 || onlyView.frame.height < 10 {
+                    onlyView.frame = rightSplitView.bounds
+                }
+            }
+            refreshRightSplitLayout()
+            return
+        }
         let total = rightSplitView.isVertical ? rightSplitView.bounds.width : rightSplitView.bounds.height
-        guard total > 0 else { return }
-        let step = floor(total / CGFloat(visible.count))
-        for i in 0..<(visible.count - 1) {
-            rightSplitView.setPosition(step * CGFloat(i + 1), ofDividerAt: i)
+        guard total > 0 else {
+            refreshRightSplitLayout()
+            return
+        }
+        let dividerGap = rightSplitView.dividerThickness
+        let available = max(0, total - dividerGap * CGFloat(visibleCount - 1))
+        let step = floor(available / CGFloat(visibleCount))
+        var visibleSoFar = 0
+        for i in 0..<(arranged.count - 1) {
+            if !arranged[i].isHidden {
+                visibleSoFar += 1
+            }
+            let pos = visibleSoFar == 0
+                ? 0
+                : step * CGFloat(visibleSoFar) + dividerGap * CGFloat(visibleSoFar - 1)
+            rightSplitView.setPosition(pos, ofDividerAt: i)
         }
         rightSplitView.layoutSubtreeIfNeeded()
+        rightSplitView.needsDisplay = true
+        refreshEditorPreviewSplitLayout()
     }
 
     private func applyTerminalDock(_ position: TerminalDockPosition) {
@@ -1663,7 +1896,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             rightSplitView.setHoldingPriority(.defaultLow, forSubviewAt: idx)
         }
 
-        terminalDockBtn.title = "Term: \(position.rawValue)"
+        updateStatusBarButtons()
 
         if !terminalView.isHidden || !extraTerminals.isEmpty || !webViewPanes.isEmpty {
             redistributeRightSplit()
@@ -1769,7 +2002,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             case .bottom: terminalDockPosition = .top
             }
         }
-        terminalDockBtn.title = "Term: \(terminalDockPosition.rawValue)"
+        updateStatusBarButtons()
 
         redistributeRightSplit()
     }
@@ -1790,7 +2023,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private func applyBottomBarVisibility() {
         let hidden = isBottomBarHidden
         statusBar.isHidden = hidden
-        statusBarHeightConstraint.constant = hidden ? 0 : 24
+        statusBarHeightConstraint.constant = hidden ? 0 : 28
         window?.contentView?.layoutSubtreeIfNeeded()
     }
 
@@ -1801,10 +2034,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     }
 
     private func applyWordWrap() {
-        wrapBtn.title = isWordWrapEnabled ? "Wrap: On" : "Wrap: Off"
-        wrapBtn.contentTintColor = isWordWrapEnabled
-            ? NSColor(hex: 0x61AFEF)
-            : NSColor(white: 0.78, alpha: 1.0)
+        updateStatusBarButtons()
 
         if isWordWrapEnabled {
             let contentWidth = editorScrollView.contentSize.width
@@ -1836,7 +2066,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         if splitView === self.splitView {
             return fileTree.containerView.isHidden
         }
-        return splitView.arrangedSubviews.filter { !$0.isHidden }.count <= 1
+        let arranged = splitView.arrangedSubviews
+        guard dividerIndex >= 0 && dividerIndex < arranged.count - 1 else { return true }
+        let hasVisibleBefore = arranged[0...dividerIndex].contains { !$0.isHidden }
+        let hasVisibleAfter = arranged[(dividerIndex + 1)...].contains { !$0.isHidden }
+        if !hasVisibleBefore || !hasVisibleAfter {
+            return true
+        }
+        if arranged[dividerIndex].isHidden {
+            return true
+        }
+        return false
     }
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
@@ -1846,7 +2086,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         if splitView === self.editorPreviewSplitView {
             return min(200, max(120, floor(splitView.bounds.width * 0.35)))
         }
-        return rightSplitView.isVertical ? 200 : 100
+        let arranged = rightSplitView.arrangedSubviews
+        guard dividerIndex >= 0 && dividerIndex < arranged.count - 1 else { return proposedMinimumPosition }
+        let visibleBefore = arranged[0...dividerIndex].filter { !$0.isHidden }.count
+        if visibleBefore == 0 {
+            return 0
+        }
+        let total = rightSplitView.isVertical ? rightSplitView.bounds.width : rightSplitView.bounds.height
+        let visibleTotal = max(2, arranged.filter { !$0.isHidden }.count)
+        let baseMin: CGFloat = rightSplitView.isVertical ? 200 : 100
+        let effectiveMin = total > 0 ? min(baseMin, floor((total / CGFloat(visibleTotal)) * 0.8)) : baseMin
+        return effectiveMin * CGFloat(visibleBefore)
     }
 
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
@@ -1860,9 +2110,18 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             let minPane = min(200, max(120, floor(total * 0.35)))
             return max(minPane, total - minPane)
         }
+        let arranged = rightSplitView.arrangedSubviews
         let total = rightSplitView.isVertical ? rightSplitView.bounds.width : rightSplitView.bounds.height
-        let minSecond: CGFloat = rightSplitView.isVertical ? 200 : 100
-        return max(minSecond, total - minSecond)
+        guard dividerIndex >= 0 && dividerIndex < arranged.count - 1 else { return total }
+        let visibleAfter = arranged[(dividerIndex + 1)...].filter { !$0.isHidden }.count
+        if visibleAfter == 0 {
+            return total
+        }
+        let visibleTotal = max(2, arranged.filter { !$0.isHidden }.count)
+        let baseMin: CGFloat = rightSplitView.isVertical ? 200 : 100
+        let effectiveMin = total > 0 ? min(baseMin, floor((total / CGFloat(visibleTotal)) * 0.8)) : baseMin
+        let minCoord = self.splitView(splitView, constrainMinCoordinate: 0, ofSubviewAt: dividerIndex)
+        return max(minCoord, total - effectiveMin * CGFloat(visibleAfter))
     }
 
     private enum FocusedArea {
@@ -2058,7 +2317,39 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     @objc private func openInBrowserButtonClicked() {
         guard let url = currentFileURL else { return }
-        NSWorkspace.shared.open(url)
+        switch ProjectBrowserTargetStore.shared.target(for: currentFolderURL) {
+        case .external:
+            NSWorkspace.shared.open(url)
+        case .internalWebView:
+            if let existingPane = webViewPanes.last {
+                existingPane.loadURLString(url.absoluteString)
+                existingPane.focusWebView()
+            } else {
+                addWebViewPane(urlString: url.absoluteString)
+            }
+        }
+    }
+
+    @objc private func htmlBrowserTargetButtonClicked() {
+        let current = ProjectBrowserTargetStore.shared.target(for: currentFolderURL)
+        let next: HTMLBrowserTarget = (current == .external) ? .internalWebView : .external
+        ProjectBrowserTargetStore.shared.setTarget(next, for: currentFolderURL)
+        updateHTMLBrowserTargetAppearance()
+    }
+
+    private func updateHTMLBrowserTargetAppearance() {
+        let target = ProjectBrowserTargetStore.shared.target(for: currentFolderURL)
+        let isInternal = (target == .internalWebView)
+        let symbolName = isInternal ? "macwindow" : "safari"
+        let symConfig = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+        htmlBrowserTargetBtn.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "HTML Browser Target")?.withSymbolConfiguration(symConfig)
+        htmlBrowserTargetBtn.contentTintColor = isInternal ? NSColor.controlAccentColor : NSColor(white: 0.68, alpha: 1.0)
+        htmlBrowserTargetBtn.layer?.backgroundColor = isInternal ? NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor : NSColor.clear.cgColor
+        htmlBrowserTargetBtn.toolTip = isInternal
+            ? "HTML opens in In-App WebView (Click to switch to Default Browser)"
+            : "HTML opens in Default Browser (Click to switch to In-App WebView)"
+        openInBrowserBtn.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Open in Browser")?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+        openInBrowserBtn.toolTip = isInternal ? "Open in In-App WebView" : "Open in Default Browser"
     }
 
     private func updateChrome() {
@@ -2070,7 +2361,12 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         langPopup.selectItem(withTitle: currentLanguage.rawValue)
         let ext = currentFileURL?.pathExtension.lowercased()
         let isHTMLFile = (ext == "html" || ext == "htm")
-        openInBrowserBtn.isHidden = !(isHTMLFile && currentFileURL != nil)
+        let showHTMLBrowserControls = isHTMLFile && currentFileURL != nil
+        openInBrowserBtn.isHidden = !showHTMLBrowserControls
+        htmlBrowserTargetBtn.isHidden = !showHTMLBrowserControls
+        if showHTMLBrowserControls {
+            updateHTMLBrowserTargetAppearance()
+        }
 
         if !hasPreviewableFileOpen && !markdownPreviewView.isHidden {
             closeMarkdownPreview()
@@ -2084,18 +2380,96 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         updateTopOpenButtons()
         updateCursorPosition()
         updateGitBranch()
-        webViewBtn.contentTintColor = webViewPanes.isEmpty
-            ? NSColor(white: 0.78, alpha: 1.0)
-            : NSColor(hex: 0x61AFEF)
+        updateStatusBarButtons()
     }
 
-    private struct GitRepoInfo {
+    private func setStatusIconButton(
+        _ button: NSButton,
+        symbolName: String,
+        active: Bool,
+        toolTip: String
+    ) {
+        let config = NSImage.SymbolConfiguration(pointSize: 11.5, weight: active ? .semibold : .medium)
+        button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: toolTip)?
+            .withSymbolConfiguration(config)
+        button.toolTip = toolTip
+        button.contentTintColor = active
+            ? NSColor(hex: 0x61AFEF)
+            : NSColor(white: 0.68, alpha: 1.0)
+        button.layer?.backgroundColor = active
+            ? NSColor(hex: 0x61AFEF, alpha: 0.14).cgColor
+            : NSColor.clear.cgColor
+    }
+
+    private func updateStatusBarButtons() {
+        let isPreviewOpen = !markdownPreviewView.isHidden
+        setStatusIconButton(
+            previewBtn,
+            symbolName: isPreviewOpen ? "eye.fill" : "eye",
+            active: isPreviewOpen,
+            toolTip: isPreviewOpen ? "Hide Preview" : "Show Preview"
+        )
+
+        setStatusIconButton(
+            sidebarSideBtn,
+            symbolName: isSidebarOnRight ? "sidebar.right" : "sidebar.left",
+            active: false,
+            toolTip: isSidebarOnRight ? "Sidebar: Right (Click to move Left)" : "Sidebar: Left (Click to move Right)"
+        )
+
+        setStatusIconButton(
+            wrapBtn,
+            symbolName: "arrow.turn.down.left",
+            active: isWordWrapEnabled,
+            toolTip: isWordWrapEnabled ? "Word Wrap: On" : "Word Wrap: Off"
+        )
+
+        let isEditorOpen = recentProjectsView.isHidden && !editorPreviewSplitView.isHidden
+        setStatusIconButton(
+            editorBtn,
+            symbolName: "chevron.left.forwardslash.chevron.right",
+            active: isEditorOpen,
+            toolTip: isEditorOpen ? "Hide Editor" : "Show Editor"
+        )
+
+        let isWebViewOpen = !webViewPanes.isEmpty
+        setStatusIconButton(
+            webViewBtn,
+            symbolName: "globe",
+            active: isWebViewOpen,
+            toolTip: "Toggle WebView (Right-click to launch another)"
+        )
+
+        let isTerminalOpen = recentProjectsView.isHidden && (!terminalView.isHidden || !extraTerminals.isEmpty)
+        setStatusIconButton(
+            terminalBtn,
+            symbolName: "terminal",
+            active: isTerminalOpen,
+            toolTip: "Toggle Terminal (⌘J)"
+        )
+
+        let dockSymbol: String
+        switch terminalDockPosition {
+        case .bottom: dockSymbol = "rectangle.bottomthird.inset.filled"
+        case .right:  dockSymbol = "rectangle.rightthird.inset.filled"
+        case .left:   dockSymbol = "rectangle.leftthird.inset.filled"
+        case .top:    dockSymbol = "rectangle.topthird.inset.filled"
+        }
+        setStatusIconButton(
+            terminalDockBtn,
+            symbolName: dockSymbol,
+            active: false,
+            toolTip: "Terminal Dock: \(terminalDockPosition.rawValue) (Click to cycle)"
+        )
+    }
+
+    struct GitRepoInfo: Equatable {
         let gitDirURL: URL
         let branchName: String
         let isDetached: Bool
     }
 
-    private func resolveGitInfo(for directoryURL: URL) -> GitRepoInfo? {
+    static func resolveGitInfo(for directoryURL: URL) -> GitRepoInfo? {
         let fm = FileManager.default
         var dir = directoryURL.standardizedFileURL
         while true {
@@ -2196,7 +2570,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     private func updateGitBranch() {
         let targetDir = currentFolderURL ?? currentFileURL?.deletingLastPathComponent()
-        if let targetDir = targetDir, let info = resolveGitInfo(for: targetDir) {
+        if let targetDir = targetDir, let info = Self.resolveGitInfo(for: targetDir) {
             gitBranchLabel.stringValue = info.branchName
             gitBranchView.toolTip = info.isDetached
                 ? "Detached HEAD at \(info.branchName)"
@@ -2257,7 +2631,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         currentMatchIndex = -1
     }
 
-    private func performSearch(query: String, caseSensitive: Bool) {
+    func performSearch(query: String, caseSensitive: Bool) {
         clearSearchHighlights()
         guard !query.isEmpty, let lm = textView.layoutManager else {
             findBar.updateCount(current: 0, total: 0)
@@ -2303,7 +2677,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         findBar.updateCount(current: currentMatchIndex + 1, total: searchMatches.count)
     }
 
-    private func replaceCurrent(with replacement: String) {
+    func replaceCurrent(with replacement: String) {
         guard currentMatchIndex >= 0, currentMatchIndex < searchMatches.count else { return }
         let range = searchMatches[currentMatchIndex]
         if textView.shouldChangeText(in: range, replacementString: replacement) {
@@ -2313,7 +2687,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         }
     }
 
-    private func replaceAll(query: String, replacement: String, caseSensitive: Bool) {
+    func replaceAll(query: String, replacement: String, caseSensitive: Bool) {
         guard !query.isEmpty else { return }
         let options: String.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
         let updated = textView.string.replacingOccurrences(of: query, with: replacement, options: options)

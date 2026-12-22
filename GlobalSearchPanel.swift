@@ -237,111 +237,22 @@ final class GlobalSearchPanel: NSView, NSTextFieldDelegate, NSTableViewDataSourc
     }
 
     private func performSearch(folderURL: URL, query: String, caseSensitive: Bool, generation: Int) {
-        let fm = FileManager.default
-        let basePath = folderURL.path
-        let compareOptions: String.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
-
-        var collected: [GlobalSearchResult] = []
-        var matchedFiles = 0
-
-        if let enumerator = fm.enumerator(
-            at: folderURL,
-            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
-            options: [.skipsPackageDescendants]
-        ) {
-            for case let url as URL in enumerator {
-                if generation != searchGeneration { return }
-
-                let name = url.lastPathComponent
-                let resourceValues = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
-                if resourceValues?.isDirectory == true {
-                    if Self.ignoredDirs.contains(name) || name.hasSuffix(".app") {
-                        enumerator.skipDescendants()
-                    }
-                    continue
-                }
-
-                if let size = resourceValues?.fileSize, size > maxFileSizeBytes {
-                    continue
-                }
-
-                let ext = url.pathExtension.lowercased()
-                if Self.binaryExtensions.contains(ext) {
-                    continue
-                }
-
-                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { continue }
-                if data.count > maxFileSizeBytes { continue }
-
-                // Skip binary files containing NUL bytes in the leading chunk
-                let probeCount = min(data.count, 4096)
-                if probeCount > 0, data.prefix(probeCount).contains(0) {
-                    continue
-                }
-
-                guard let content = String(data: data, encoding: .utf8) ?? Self.decodeFallbackString(data) else {
-                    continue
-                }
-
-                let full = url.path
-                let relativePath: String
-                if full.hasPrefix(basePath) {
-                    var rel = String(full.dropFirst(basePath.count))
-                    if rel.hasPrefix("/") { rel.removeFirst() }
-                    relativePath = rel.isEmpty ? name : rel
-                } else {
-                    relativePath = name
-                }
-
-                var fileMatchCount = 0
-                var lineNumber = 0
-                content.enumerateLines { line, stop in
-                    lineNumber += 1
-                    if generation != self.searchGeneration {
-                        stop = true
-                        return
-                    }
-
-                    var searchStart = line.startIndex
-                    while searchStart < line.endIndex,
-                          let foundRange = line.range(of: query, options: compareOptions, range: searchStart..<line.endIndex) {
-                        let nsLine = line as NSString
-                        let nsMatch = NSRange(foundRange, in: line)
-                        let (preview, previewRange) = Self.makePreview(from: nsLine, matchRange: nsMatch)
-
-                        collected.append(GlobalSearchResult(
-                            url: url,
-                            fileName: name,
-                            relativePath: relativePath,
-                            lineNumber: lineNumber,
-                            column: nsMatch.location,
-                            matchLength: nsMatch.length,
-                            previewText: preview,
-                            previewMatchRange: previewRange
-                        ))
-
-                        fileMatchCount += 1
-                        if fileMatchCount >= self.maxMatchesPerFile || collected.count >= self.maxResults {
-                            stop = true
-                            break
-                        }
-
-                        if foundRange.upperBound > searchStart {
-                            searchStart = foundRange.upperBound
-                        } else {
-                            break
-                        }
-                    }
-                }
-
-                if fileMatchCount > 0 {
-                    matchedFiles += 1
-                }
-                if collected.count >= maxResults {
-                    break
-                }
+        let outcome = Self.search(
+            in: folderURL,
+            query: query,
+            caseSensitive: caseSensitive,
+            maxResults: maxResults,
+            maxMatchesPerFile: maxMatchesPerFile,
+            maxFileSizeBytes: maxFileSizeBytes,
+            shouldCancel: { [weak self] in
+                guard let self = self else { return true }
+                return generation != self.searchGeneration
             }
-        }
+        )
+        guard !outcome.cancelled else { return }
+
+        let collected = outcome.results
+        let matchedFiles = outcome.matchedFiles
 
         DispatchQueue.main.async { [weak self] in
             guard let self = self, generation == self.searchGeneration else { return }
@@ -363,6 +274,127 @@ final class GlobalSearchPanel: NSView, NSTextFieldDelegate, NSTableViewDataSourc
         }
     }
 
+    static func search(
+        in folderURL: URL,
+        query: String,
+        caseSensitive: Bool,
+        maxResults: Int = 500,
+        maxMatchesPerFile: Int = 25,
+        maxFileSizeBytes: Int = 2_000_000,
+        shouldCancel: @escaping () -> Bool = { false }
+    ) -> (results: [GlobalSearchResult], matchedFiles: Int, cancelled: Bool) {
+        guard !query.isEmpty else { return ([], 0, false) }
+        let fm = FileManager.default
+        let basePath = folderURL.path
+        let compareOptions: String.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
+
+        var collected: [GlobalSearchResult] = []
+        var matchedFiles = 0
+
+        if let enumerator = fm.enumerator(
+            at: folderURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
+            options: [.skipsPackageDescendants]
+        ) {
+            for case let url as URL in enumerator {
+                if shouldCancel() { return (collected, matchedFiles, true) }
+
+                let name = url.lastPathComponent
+                let resourceValues = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+                if resourceValues?.isDirectory == true {
+                    if ignoredDirs.contains(name) || name.hasSuffix(".app") {
+                        enumerator.skipDescendants()
+                    }
+                    continue
+                }
+
+                if let size = resourceValues?.fileSize, size > maxFileSizeBytes {
+                    continue
+                }
+
+                let ext = url.pathExtension.lowercased()
+                if binaryExtensions.contains(ext) {
+                    continue
+                }
+
+                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { continue }
+                if data.count > maxFileSizeBytes { continue }
+
+                // Skip binary files containing NUL bytes in the leading chunk
+                let probeCount = min(data.count, 4096)
+                if probeCount > 0, data.prefix(probeCount).contains(0) {
+                    continue
+                }
+
+                guard let content = String(data: data, encoding: .utf8) ?? decodeFallbackString(data) else {
+                    continue
+                }
+
+                let full = url.path
+                let relativePath: String
+                if full.hasPrefix(basePath) {
+                    var rel = String(full.dropFirst(basePath.count))
+                    if rel.hasPrefix("/") { rel.removeFirst() }
+                    relativePath = rel.isEmpty ? name : rel
+                } else {
+                    relativePath = name
+                }
+
+                var fileMatchCount = 0
+                var lineNumber = 0
+                content.enumerateLines { line, stop in
+                    lineNumber += 1
+                    if shouldCancel() {
+                        stop = true
+                        return
+                    }
+
+                    var searchStart = line.startIndex
+                    while searchStart < line.endIndex,
+                          let foundRange = line.range(of: query, options: compareOptions, range: searchStart..<line.endIndex) {
+                        let nsLine = line as NSString
+                        let nsMatch = NSRange(foundRange, in: line)
+                        let (preview, previewRange) = makePreview(from: nsLine, matchRange: nsMatch)
+
+                        collected.append(GlobalSearchResult(
+                            url: url,
+                            fileName: name,
+                            relativePath: relativePath,
+                            lineNumber: lineNumber,
+                            column: nsMatch.location,
+                            matchLength: nsMatch.length,
+                            previewText: preview,
+                            previewMatchRange: previewRange
+                        ))
+
+                        fileMatchCount += 1
+                        if fileMatchCount >= maxMatchesPerFile || collected.count >= maxResults {
+                            stop = true
+                            break
+                        }
+
+                        if foundRange.upperBound > searchStart {
+                            searchStart = foundRange.upperBound
+                        } else {
+                            break
+                        }
+                    }
+                }
+
+                if shouldCancel() { return (collected, matchedFiles, true) }
+
+                if fileMatchCount > 0 {
+                    matchedFiles += 1
+                }
+                if collected.count >= maxResults {
+                    break
+                }
+            }
+        }
+
+        return (collected, matchedFiles, false)
+    }
+
     private static func decodeFallbackString(_ data: Data) -> String? {
         var converted: NSString?
         let usedLossy = UnsafeMutablePointer<ObjCBool>.allocate(capacity: 1)
@@ -374,7 +406,7 @@ final class GlobalSearchPanel: NSView, NSTextFieldDelegate, NSTableViewDataSourc
         return nil
     }
 
-    private static func makePreview(from nsLine: NSString, matchRange: NSRange) -> (String, NSRange) {
+    static func makePreview(from nsLine: NSString, matchRange: NSRange) -> (String, NSRange) {
         let totalLen = nsLine.length
         var leadingTrim = 0
         while leadingTrim < totalLen {

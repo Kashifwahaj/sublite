@@ -4,20 +4,21 @@ import WebKit
 final class MarkdownPreviewView: NSView, WKNavigationDelegate {
     private let webView: WKWebView
     private var isPageLoaded = false
+    private var isMermaidInjected = false
     private var lastBaseURL: URL?
     private var pendingBodyHTML: String?
 
-    private static let mermaidScriptSource: String? = {
-        guard let url = Bundle.main.url(forResource: "mermaid.min", withExtension: "js") else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
-    }()
+    private static var cachedMermaidScriptSource: String?
+    private static func loadMermaidScriptSource() -> String? {
+        if let cached = cachedMermaidScriptSource { return cached }
+        guard let url = Bundle.main.url(forResource: "mermaid.min", withExtension: "js"),
+              let source = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        cachedMermaidScriptSource = source
+        return source
+    }
 
     override init(frame frameRect: NSRect) {
         let config = WKWebViewConfiguration()
-        if let mermaidJS = Self.mermaidScriptSource {
-            let userScript = WKUserScript(source: mermaidJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-            config.userContentController.addUserScript(userScript)
-        }
         webView = WKWebView(frame: .zero, configuration: config)
         super.init(frame: frameRect)
         wantsLayer = true
@@ -53,7 +54,19 @@ final class MarkdownPreviewView: NSView, WKNavigationDelegate {
         renderBodyHTML(bodyHTML, baseURL: baseURL, resetScroll: resetScroll)
     }
 
+    private func ensureMermaidLoadedIfNeeded(for bodyHTML: String) {
+        guard !isMermaidInjected, bodyHTML.contains("class=\"mermaid\"") else { return }
+        guard let mermaidJS = Self.loadMermaidScriptSource() else { return }
+        isMermaidInjected = true
+        let userScript = WKUserScript(source: mermaidJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        webView.configuration.userContentController.addUserScript(userScript)
+        if isPageLoaded {
+            webView.evaluateJavaScript(mermaidJS, completionHandler: nil)
+        }
+    }
+
     private func renderBodyHTML(_ bodyHTML: String, baseURL: URL?, resetScroll: Bool) {
+        ensureMermaidLoadedIfNeeded(for: bodyHTML)
         if !resetScroll && isPageLoaded && lastBaseURL == baseURL {
             applyBodyHTML(bodyHTML)
             return

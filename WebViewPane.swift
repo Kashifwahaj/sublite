@@ -103,6 +103,7 @@ final class WebViewPane: NSView, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.background.cgColor
+        LiquidGlassChrome.applyPaneStyle(self, cornerRadius: 10)
 
         webView.configuration.userContentController.add(WeakScriptMessageHandler(self), name: "passkeyNotice")
 
@@ -397,9 +398,12 @@ final class WebViewPane: NSView, WKNavigationDelegate, WKUIDelegate, WKScriptMes
         window?.makeFirstResponder(webView)
     }
 
-    func loadURLString(_ raw: String) {
+    var currentPageZoom: CGFloat { webView.pageZoom }
+    var currentURLString: String { urlField.stringValue }
+
+    static func resolveURL(from raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return nil }
 
         let urlString: String
         if trimmed.contains("://") {
@@ -417,7 +421,11 @@ final class WebViewPane: NSView, WKNavigationDelegate, WKUIDelegate, WKScriptMes
             urlString = "https://www.google.com/search?q=\(encoded)"
         }
 
-        guard let url = URL(string: urlString) else { return }
+        return URL(string: urlString)
+    }
+
+    func loadURLString(_ raw: String) {
+        guard let url = Self.resolveURL(from: raw) else { return }
         urlField.stringValue = url.absoluteString
         updateURLBarChrome()
         webView.load(URLRequest(url: url))

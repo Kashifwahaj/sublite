@@ -68,8 +68,13 @@ final class ProjectTintStore {
     static let didChangeNotification = Notification.Name("SubLite.ProjectTintDidChange")
 
     private let defaultsKey = "SubLite.ProjectTints"
+    private let defaults: UserDefaults
+    private let notificationCenter: NotificationCenter
 
-    private init() {}
+    init(defaults: UserDefaults = .standard, notificationCenter: NotificationCenter = .default) {
+        self.defaults = defaults
+        self.notificationCenter = notificationCenter
+    }
 
     func tint(for folderURL: URL?) -> ProjectTint? {
         guard let path = folderURL?.standardizedFileURL.path else { return nil }
@@ -85,7 +90,7 @@ final class ProjectTintStore {
             map.removeValue(forKey: path)
         }
         saveAll(map)
-        NotificationCenter.default.post(
+        notificationCenter.post(
             name: Self.didChangeNotification,
             object: nil,
             userInfo: ["path": path]
@@ -97,7 +102,7 @@ final class ProjectTintStore {
     }
 
     private func loadAll() -> [String: ProjectTint] {
-        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+        guard let data = defaults.data(forKey: defaultsKey),
               let decoded = try? JSONDecoder().decode([String: ProjectTint].self, from: data) else {
             return [:]
         }
@@ -106,9 +111,9 @@ final class ProjectTintStore {
 
     private func saveAll(_ map: [String: ProjectTint]) {
         if map.isEmpty {
-            UserDefaults.standard.removeObject(forKey: defaultsKey)
+            defaults.removeObject(forKey: defaultsKey)
         } else if let data = try? JSONEncoder().encode(map) {
-            UserDefaults.standard.set(data, forKey: defaultsKey)
+            defaults.set(data, forKey: defaultsKey)
         }
     }
 }

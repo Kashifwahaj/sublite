@@ -292,6 +292,26 @@ enum LiquidGlassChrome {
         sep.heightAnchor.constraint(equalToConstant: 1).isActive = true
         return sep
     }
+
+    /// Applies subtle Liquid UI continuous rounded corners and a crisp hairline border to a workspace pane.
+    static func applyPaneStyle(_ view: NSView, cornerRadius: CGFloat = 10) {
+        view.wantsLayer = true
+        view.layer?.cornerRadius = cornerRadius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        view.layer?.borderWidth = 0.75
+        view.layer?.borderColor = NSColor(white: 1.0, alpha: 0.08).cgColor
+    }
+}
+
+/// Custom split view with a clean, uniform gap between rounded workspace panes instead of a harsh 1pt divider line.
+final class PaneSplitView: NSSplitView {
+    override var dividerThickness: CGFloat { 6 }
+    override var dividerColor: NSColor { .clear }
+
+    override func drawDivider(in rect: NSRect) {
+        // Transparent divider so the underlying workspace canvas separates rounded cards cleanly.
+    }
 }
 
 final class SyntaxHighlighter {
@@ -319,12 +339,103 @@ final class SyntaxHighlighter {
 
     private static let hexColorRegex = try! NSRegularExpression(pattern: "#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\\b")
 
-    private static let jsRules: [Rule] = [
-        makeRule("\\b([A-Za-z_$][A-Za-z0-9_$]*)\\s*(?=\\()", Theme.function, group: 1),
-        makeRule("\\b(console|window|document|Array|Object|String|Number|Boolean|Promise|Map|Set|JSON|Math|Date|Error|RegExp|fetch|setTimeout|setInterval)\\b", Theme.typeOrTag),
-        makeRule("\\b(const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|default|try|catch|finally|throw|new|class|extends|super|import|export|from|as|async|await|typeof|instanceof|in|of|this|null|undefined|true|false|delete|void|yield|debugger|with|static|get|set)\\b", Theme.keyword),
-        makeRule("\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)n?\\b", Theme.number)
-    ]
+    private struct LanguageProfile {
+        let keywords: Set<String>
+        let builtins: Set<String>
+        let highlightPascalCase: Bool
+        let allowDollarIdent: Bool
+        let supportsBacktickString: Bool
+        let supportsSingleQuoteString: Bool
+        let supportsTripleQuoteString: Bool
+        let supportsAtAttribute: Bool
+        let supportsHashAttribute: Bool
+        let supportsPropertyColon: Bool
+        let supportsRustExtras: Bool
+    }
+
+    private static let jsProfile = LanguageProfile(
+        keywords: ["const", "let", "var", "function", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "default", "try", "catch", "finally", "throw", "new", "class", "extends", "super", "import", "export", "from", "as", "async", "await", "typeof", "instanceof", "in", "of", "this", "null", "undefined", "true", "false", "delete", "void", "yield", "debugger", "with", "static", "get", "set"],
+        builtins: ["console", "window", "document", "Array", "Object", "String", "Number", "Boolean", "Promise", "Map", "Set", "JSON", "Math", "Date", "Error", "RegExp", "fetch", "setTimeout", "setInterval"],
+        highlightPascalCase: false,
+        allowDollarIdent: true,
+        supportsBacktickString: true,
+        supportsSingleQuoteString: true,
+        supportsTripleQuoteString: false,
+        supportsAtAttribute: false,
+        supportsHashAttribute: false,
+        supportsPropertyColon: false,
+        supportsRustExtras: false
+    )
+
+    private static let tsProfile = LanguageProfile(
+        keywords: ["abstract", "as", "asserts", "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "declare", "default", "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "from", "function", "get", "if", "implements", "import", "in", "infer", "instanceof", "interface", "is", "keyof", "let", "module", "namespace", "new", "null", "of", "override", "package", "private", "protected", "public", "readonly", "return", "satisfies", "set", "static", "super", "switch", "this", "throw", "true", "type", "typeof", "undefined", "unique", "var", "while", "with", "yield"],
+        builtins: ["string", "number", "boolean", "any", "unknown", "never", "void", "object", "symbol", "bigint", "console", "window", "document", "Array", "ReadonlyArray", "Object", "String", "Number", "Boolean", "Promise", "Map", "Set", "WeakMap", "WeakSet", "Record", "Partial", "Required", "Readonly", "Pick", "Omit", "Exclude", "Extract", "NonNullable", "ReturnType", "Parameters", "InstanceType", "Awaited", "JSON", "Math", "Date", "Error", "RegExp", "fetch", "setTimeout", "setInterval"],
+        highlightPascalCase: true,
+        allowDollarIdent: true,
+        supportsBacktickString: true,
+        supportsSingleQuoteString: true,
+        supportsTripleQuoteString: false,
+        supportsAtAttribute: true,
+        supportsHashAttribute: false,
+        supportsPropertyColon: true,
+        supportsRustExtras: false
+    )
+
+    private static let javaProfile = LanguageProfile(
+        keywords: ["abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const", "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float", "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native", "new", "package", "private", "protected", "public", "record", "return", "sealed", "short", "static", "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try", "var", "void", "volatile", "while", "yield", "permits", "non-sealed", "true", "false", "null"],
+        builtins: ["String", "Object", "Integer", "Long", "Double", "Float", "Boolean", "Character", "Byte", "Short", "Void", "System", "Math", "List", "ArrayList", "Map", "HashMap", "Set", "HashSet", "Optional", "Stream", "Collections", "Arrays", "Exception", "RuntimeException", "Throwable", "Thread", "Runnable", "Override", "Deprecated", "SuppressWarnings"],
+        highlightPascalCase: false,
+        allowDollarIdent: false,
+        supportsBacktickString: false,
+        supportsSingleQuoteString: true,
+        supportsTripleQuoteString: false,
+        supportsAtAttribute: true,
+        supportsHashAttribute: false,
+        supportsPropertyColon: false,
+        supportsRustExtras: false
+    )
+
+    private static let swiftProfile = LanguageProfile(
+        keywords: ["actor", "any", "as", "associatedtype", "async", "await", "break", "case", "catch", "class", "continue", "convenience", "default", "defer", "deinit", "do", "dynamic", "else", "enum", "extension", "fallthrough", "false", "fileprivate", "final", "for", "func", "get", "guard", "if", "import", "in", "indirect", "infix", "init", "inout", "internal", "is", "isolated", "lazy", "let", "mutating", "nil", "nonisolated", "nonmutating", "open", "operator", "optional", "override", "package", "postfix", "precedencegroup", "prefix", "private", "protocol", "public", "repeat", "required", "rethrows", "return", "self", "Self", "set", "some", "static", "struct", "subscript", "super", "switch", "throw", "throws", "true", "try", "typealias", "unowned", "var", "weak", "where", "while"],
+        builtins: [],
+        highlightPascalCase: true,
+        allowDollarIdent: false,
+        supportsBacktickString: false,
+        supportsSingleQuoteString: false,
+        supportsTripleQuoteString: true,
+        supportsAtAttribute: true,
+        supportsHashAttribute: true,
+        supportsPropertyColon: false,
+        supportsRustExtras: false
+    )
+
+    private static let rustProfile = LanguageProfile(
+        keywords: ["abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate", "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "macro_rules", "match", "mod", "move", "mut", "override", "priv", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "try", "type", "typeof", "union", "unsafe", "unsized", "use", "virtual", "where", "while", "yield"],
+        builtins: ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "bool", "char", "str"],
+        highlightPascalCase: true,
+        allowDollarIdent: false,
+        supportsBacktickString: false,
+        supportsSingleQuoteString: false,
+        supportsTripleQuoteString: false,
+        supportsAtAttribute: false,
+        supportsHashAttribute: false,
+        supportsPropertyColon: false,
+        supportsRustExtras: true
+    )
+
+    private static let goProfile = LanguageProfile(
+        keywords: ["break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func", "go", "goto", "if", "import", "interface", "map", "package", "range", "return", "select", "struct", "switch", "type", "var", "true", "false", "nil", "iota"],
+        builtins: ["any", "bool", "byte", "comparable", "complex64", "complex128", "error", "float32", "float64", "int", "int8", "int16", "int32", "int64", "rune", "string", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr"],
+        highlightPascalCase: true,
+        allowDollarIdent: false,
+        supportsBacktickString: true,
+        supportsSingleQuoteString: true,
+        supportsTripleQuoteString: false,
+        supportsAtAttribute: false,
+        supportsHashAttribute: false,
+        supportsPropertyColon: false,
+        supportsRustExtras: false
+    )
 
     private static let jsLiteralCommentRule = makeLiteralCommentRule(
         "(`(?:\\\\.|[^`\\\\])*`|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')|(//.*|/\\*[\\s\\S]*?\\*/)",
@@ -367,69 +478,6 @@ final class SyntaxHighlighter {
 
     private static let cssLiteralCommentRule = makeLiteralCommentRule(
         "(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')|(/\\*[\\s\\S]*?\\*/)",
-        stringGroup: 1,
-        commentGroup: 2
-    )
-
-    private static let jsonRules: [Rule] = [
-        makeRule("\"(?:\\\\.|[^\"\\\\])*\"\\s*(?=:)", Theme.typeOrTag),
-        makeRule(":\\s*(\"(?:\\\\.|[^\"\\\\])*\")", Theme.string, group: 1),
-        makeRule("\\b(true|false|null)\\b", Theme.keyword),
-        makeRule("-?\\b\\d+(\\.\\d+)?([eE][+-]?\\d+)?\\b", Theme.number)
-    ]
-
-    private static let javaRules: [Rule] = [
-        makeRule("\\b(abstract|assert|boolean|break|byte|case|catch|char|class|const|continue|default|do|double|else|enum|extends|final|finally|float|for|goto|if|implements|import|instanceof|int|interface|long|native|new|package|private|protected|public|record|return|sealed|short|static|strictfp|super|switch|synchronized|this|throw|throws|transient|try|var|void|volatile|while|yield|permits|non-sealed|true|false|null)\\b", Theme.keyword),
-        makeRule("@[A-Za-z_][A-Za-z0-9_]*", Theme.attribute),
-        makeRule("\\b(String|Object|Integer|Long|Double|Float|Boolean|Character|Byte|Short|Void|System|Math|List|ArrayList|Map|HashMap|Set|HashSet|Optional|Stream|Collections|Arrays|Exception|RuntimeException|Throwable|Thread|Runnable|Override|Deprecated|SuppressWarnings)\\b", Theme.typeOrTag),
-        makeRule("\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()", Theme.function, group: 1),
-        makeRule("\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?[fFdDlL]?)\\b", Theme.number),
-        makeRule("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'", Theme.string),
-        makeRule("//.*", Theme.comment),
-        makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
-    ]
-
-    private static let swiftRules: [Rule] = [
-        makeRule("\\b[A-Z][A-Za-z0-9_]*\\b", Theme.typeOrTag),
-        makeRule("\\b(actor|any|as|associatedtype|async|await|break|case|catch|class|continue|convenience|default|defer|deinit|do|dynamic|else|enum|extension|fallthrough|false|fileprivate|final|for|func|get|guard|if|import|in|indirect|infix|init|inout|internal|is|isolated|lazy|let|mutating|nil|nonisolated|nonmutating|open|operator|optional|override|package|postfix|precedencegroup|prefix|private|protocol|public|repeat|required|rethrows|return|self|Self|set|some|static|struct|subscript|super|switch|throw|throws|true|try|typealias|unowned|var|weak|where|while)\\b", Theme.keyword),
-        makeRule("[@#][A-Za-z_][A-Za-z0-9_]*", Theme.attribute),
-        makeRule("\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()", Theme.function, group: 1),
-        makeRule("\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)\\b", Theme.number),
-        makeRule("\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\])*\"", Theme.string),
-        makeRule("//.*", Theme.comment),
-        makeRule("/\\*[\\s\\S]*?\\*/", Theme.comment)
-    ]
-
-    private static let rustRules: [Rule] = [
-        makeRule("\\b[A-Z][A-Za-z0-9_]*\\b", Theme.typeOrTag),
-        makeRule("\\b(?:struct|enum|trait|type|union)\\s+([A-Za-z_][A-Za-z0-9_]*)", Theme.typeOrTag, group: 1),
-        makeRule("\\b(i8|i16|i32|i64|i128|isize|u8|u16|u32|u64|u128|usize|f32|f64|bool|char|str)\\b", Theme.typeOrTag),
-        makeRule("\\bfn\\s+([A-Za-z_][A-Za-z0-9_]*)", Theme.function, group: 1),
-        makeRule("\\b([a-z_][A-Za-z0-9_]*)\\s*(?:::<[^<>\\n]*(?:<[^<>\\n]*>[^<>\\n]*)*>)?\\s*(?=\\()", Theme.function, group: 1),
-        makeRule("\\b[A-Za-z_][A-Za-z0-9_]*!", Theme.function),
-        makeRule("\\b(abstract|as|async|await|become|box|break|const|continue|crate|do|dyn|else|enum|extern|false|final|fn|for|gen|if|impl|in|let|loop|macro|macro_rules|match|mod|move|mut|override|priv|pub|ref|return|self|Self|static|struct|super|trait|true|try|type|typeof|union|unsafe|unsized|use|virtual|where|while|yield)\\b", Theme.keyword),
-        makeRule("#!?\\[[A-Za-z_][A-Za-z0-9_:]*", Theme.attribute),
-        makeRule("'[A-Za-z_][A-Za-z0-9_]*\\b(?!')", Theme.attribute),
-        makeRule("\\b(?:0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)(?:[iu](?:8|16|32|64|128|size)|f(?:32|64))?\\b", Theme.number)
-    ]
-
-    private static let rustLiteralCommentRule = makeLiteralCommentRule(
-        "(\\b[bc]?r\"[^\"]*\"|\\b[bc]?r(#++)\"[\\s\\S]*?\"\\2|(?:\\b[bc])?\"(?:\\\\.|[^\"\\\\])*\"|(?:\\bb)?'(?:\\\\(?:x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F_]+\\}|.)|[^'\\\\\\n])')|(//.*|/\\*[\\s\\S]*?\\*/)",
-        stringGroup: 1,
-        commentGroup: 3
-    )
-
-    private static let goRules: [Rule] = [
-        makeRule("\\b[A-Z][A-Za-z0-9_]*\\b", Theme.typeOrTag),
-        makeRule("\\btype\\s+([A-Za-z_][A-Za-z0-9_]*)", Theme.typeOrTag, group: 1),
-        makeRule("\\b(any|bool|byte|comparable|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr)\\b", Theme.typeOrTag),
-        makeRule("\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:\\[[^\\[\\]\\n;{}\"]+\\])?\\s*(?=\\()", Theme.function, group: 1),
-        makeRule("\\b(break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var|true|false|nil|iota)\\b", Theme.keyword),
-        makeRule("\\b(?:0[xX][0-9a-fA-F_]+(?:\\.[0-9a-fA-F_]+)?(?:[pP][+-]?[0-9_]+)?|0[oO][0-7_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)i?\\b", Theme.number)
-    ]
-
-    private static let goLiteralCommentRule = makeLiteralCommentRule(
-        "(`[^`]*`|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{3}|.)|[^'\\\\\\n])')|(//.*|/\\*[\\s\\S]*?\\*/)",
         stringGroup: 1,
         commentGroup: 2
     )
@@ -482,35 +530,38 @@ final class SyntaxHighlighter {
         textStorage.beginEditing()
         textStorage.setAttributes(cachedBaseAttrs, range: range)
 
-        let rules: [Rule]
-        let literalCommentRule: LiteralCommentRule?
         switch language {
-        case .javascript: rules = jsRules; literalCommentRule = jsLiteralCommentRule
-        case .typescript: rules = tsRules; literalCommentRule = nil
-        case .html: rules = []; literalCommentRule = nil
-        case .css: rules = cssRules; literalCommentRule = cssLiteralCommentRule
-        case .json: rules = jsonRules; literalCommentRule = nil
-        case .java: rules = javaRules; literalCommentRule = nil
-        case .swift: rules = swiftRules; literalCommentRule = nil
-        case .rust: rules = rustRules; literalCommentRule = rustLiteralCommentRule
-        case .go: rules = goRules; literalCommentRule = goLiteralCommentRule
-        case .markdown: rules = markdownRules; literalCommentRule = nil
-        case .mermaid: rules = mermaidRules; literalCommentRule = nil
-        case .plainText: rules = []; literalCommentRule = nil
-        }
-
-        if language == .html {
+        case .javascript:
+            highlightCStyle(textStorage: textStorage, string: string, range: range, profile: jsProfile)
+        case .typescript:
+            highlightCStyle(textStorage: textStorage, string: string, range: range, profile: tsProfile)
+        case .java:
+            highlightCStyle(textStorage: textStorage, string: string, range: range, profile: javaProfile)
+        case .swift:
+            highlightCStyle(textStorage: textStorage, string: string, range: range, profile: swiftProfile)
+        case .rust:
+            highlightCStyle(textStorage: textStorage, string: string, range: range, profile: rustProfile)
+        case .go:
+            highlightCStyle(textStorage: textStorage, string: string, range: range, profile: goProfile)
+        case .json:
+            highlightJSON(textStorage: textStorage, string: string, range: range)
+        case .html:
             highlightHTML(to: textStorage, string: string, range: range)
-        } else {
-            applyRules(rules, to: textStorage, string: string, range: range)
-            if let literalCommentRule = literalCommentRule {
-                applyLiteralsAndComments(literalCommentRule, to: textStorage, string: string, range: range)
-            }
+        case .css:
+            applyRules(cssRules, to: textStorage, string: string, range: range)
+            applyLiteralsAndComments(cssLiteralCommentRule, to: textStorage, string: string, range: range)
+        case .markdown:
+            applyRules(markdownRules, to: textStorage, string: string, range: range)
+        case .mermaid:
+            applyRules(mermaidRules, to: textStorage, string: string, range: range)
+        case .plainText:
+            break
         }
 
+        let nsString = string as NSString
         // Visual color underline for hex color literals in web files
-        if language == .css || language == .html || language == .javascript || language == .typescript {
-            let nsString = string as NSString
+        if (language == .css || language == .html || language == .javascript || language == .typescript),
+           nsString.range(of: "#", options: .literal, range: range).location != NSNotFound {
             hexColorRegex.enumerateMatches(in: string, options: [], range: range) { match, _, _ in
                 guard let match = match else { return }
                 let hexStr = nsString.substring(with: match.range)
@@ -524,8 +575,10 @@ final class SyntaxHighlighter {
         }
 
         // Visual underline for recognized HTTP/HTTPS links
-        for linkMatch in LinkDetector.matches(in: string, range: range) {
-            textStorage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: linkMatch.range)
+        if nsString.range(of: "http", options: .literal, range: range).location != NSNotFound {
+            for linkMatch in LinkDetector.matches(in: string, range: range) {
+                textStorage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: linkMatch.range)
+            }
         }
 
         textStorage.endEditing()
@@ -567,6 +620,367 @@ final class SyntaxHighlighter {
                     }
                 }
             }
+        }
+    }
+
+    private static func isIdentStart(_ ch: unichar, allowDollar: Bool) -> Bool {
+        (ch >= 0x41 && ch <= 0x5A) || (ch >= 0x61 && ch <= 0x7A) || ch == 0x5F || (allowDollar && ch == 0x24)
+    }
+
+    private static func isIdentContinue(_ ch: unichar, allowDollar: Bool) -> Bool {
+        isIdentStart(ch, allowDollar: allowDollar) || (ch >= 0x30 && ch <= 0x39)
+    }
+
+    private static func isDigit(_ ch: unichar) -> Bool {
+        ch >= 0x30 && ch <= 0x39
+    }
+
+    private static func isHexDigit(_ ch: unichar) -> Bool {
+        (ch >= 0x30 && ch <= 0x39) || (ch >= 0x41 && ch <= 0x46) || (ch >= 0x61 && ch <= 0x66)
+    }
+
+    private static func addColor(_ color: NSColor, to textStorage: NSTextStorage, range: NSRange, clipRange: NSRange?) {
+        let target = clipRange.map { NSIntersectionRange(range, $0) } ?? range
+        if target.length > 0 {
+            textStorage.addAttribute(.foregroundColor, value: color, range: target)
+        }
+    }
+
+    private static func highlightJSON(textStorage: NSTextStorage, string: String, range: NSRange) {
+        let ns = string as NSString
+        let end = NSMaxRange(range)
+        var pos = range.location
+
+        while pos < end {
+            let ch = ns.character(at: pos)
+            if ch == 0x22 /* '"' */ {
+                let start = pos
+                pos += 1
+                while pos < end {
+                    let c = ns.character(at: pos)
+                    if c == 0x5C /* '\\' */ && pos + 1 < end {
+                        pos += 2
+                        continue
+                    }
+                    pos += 1
+                    if c == 0x22 { break }
+                }
+                var look = pos
+                while look < end && isHTMLWhitespace(ns.character(at: look)) { look += 1 }
+                let isKey = look < end && ns.character(at: look) == 0x3A /* ':' */
+                textStorage.addAttribute(.foregroundColor, value: isKey ? Theme.typeOrTag : Theme.string, range: NSRange(location: start, length: pos - start))
+                continue
+            }
+
+            if ch == 0x2D /* '-' */ || isDigit(ch) {
+                let start = pos
+                if ch == 0x2D {
+                    guard pos + 1 < end && isDigit(ns.character(at: pos + 1)) else {
+                        pos += 1
+                        continue
+                    }
+                    pos += 1
+                }
+                while pos < end && isDigit(ns.character(at: pos)) { pos += 1 }
+                if pos < end && ns.character(at: pos) == 0x2E /* '.' */ && pos + 1 < end && isDigit(ns.character(at: pos + 1)) {
+                    pos += 1
+                    while pos < end && isDigit(ns.character(at: pos)) { pos += 1 }
+                }
+                if pos < end && (ns.character(at: pos) == 0x65 || ns.character(at: pos) == 0x45) {
+                    var exp = pos + 1
+                    if exp < end && (ns.character(at: exp) == 0x2B || ns.character(at: exp) == 0x2D) { exp += 1 }
+                    if exp < end && isDigit(ns.character(at: exp)) {
+                        pos = exp + 1
+                        while pos < end && isDigit(ns.character(at: pos)) { pos += 1 }
+                    }
+                }
+                textStorage.addAttribute(.foregroundColor, value: Theme.number, range: NSRange(location: start, length: pos - start))
+                continue
+            }
+
+            if isASCIILetter(ch) {
+                let start = pos
+                pos += 1
+                while pos < end && isASCIILetter(ns.character(at: pos)) { pos += 1 }
+                let word = ns.substring(with: NSRange(location: start, length: pos - start))
+                if word == "true" || word == "false" || word == "null" {
+                    textStorage.addAttribute(.foregroundColor, value: Theme.keyword, range: NSRange(location: start, length: pos - start))
+                }
+                continue
+            }
+
+            pos += 1
+        }
+    }
+
+    private static func highlightCStyle(textStorage: NSTextStorage, string: String, range: NSRange, clipRange: NSRange? = nil, profile: LanguageProfile) {
+        let ns = string as NSString
+        let end = NSMaxRange(range)
+        var pos = range.location
+
+        while pos < end {
+            let ch = ns.character(at: pos)
+
+            // Line and block comments
+            if ch == 0x2F /* '/' */ && pos + 1 < end {
+                let next = ns.character(at: pos + 1)
+                if next == 0x2F /* '//' */ {
+                    let start = pos
+                    pos += 2
+                    while pos < end && ns.character(at: pos) != 0x0A && ns.character(at: pos) != 0x0D {
+                        pos += 1
+                    }
+                    addColor(Theme.comment, to: textStorage, range: NSRange(location: start, length: pos - start), clipRange: clipRange)
+                    continue
+                } else if next == 0x2A /* block comment */ {
+                    let start = pos
+                    pos += 2
+                    while pos + 1 < end {
+                        if ns.character(at: pos) == 0x2A && ns.character(at: pos + 1) == 0x2F {
+                            pos += 2
+                            break
+                        }
+                        pos += 1
+                    }
+                    if pos + 1 == end { pos = end }
+                    addColor(Theme.comment, to: textStorage, range: NSRange(location: start, length: pos - start), clipRange: clipRange)
+                    continue
+                }
+            }
+
+            // Double-quoted strings (and Swift """...""" multiline strings)
+            if ch == 0x22 /* '"' */ {
+                let start = pos
+                if profile.supportsTripleQuoteString && pos + 2 < end && ns.character(at: pos + 1) == 0x22 && ns.character(at: pos + 2) == 0x22 {
+                    pos += 3
+                    while pos + 2 < end {
+                        if ns.character(at: pos) == 0x5C && pos + 1 < end {
+                            pos += 2
+                            continue
+                        }
+                        if ns.character(at: pos) == 0x22 && ns.character(at: pos + 1) == 0x22 && ns.character(at: pos + 2) == 0x22 {
+                            pos += 3
+                            break
+                        }
+                        pos += 1
+                    }
+                    if pos + 2 >= end && !(pos >= 3 && ns.character(at: pos - 1) == 0x22 && ns.character(at: pos - 2) == 0x22 && ns.character(at: pos - 3) == 0x22) {
+                        pos = end
+                    }
+                } else {
+                    pos += 1
+                    while pos < end {
+                        let c = ns.character(at: pos)
+                        if c == 0x5C && pos + 1 < end {
+                            pos += 2
+                            continue
+                        }
+                        pos += 1
+                        if c == 0x22 || c == 0x0A { break }
+                    }
+                }
+                addColor(Theme.string, to: textStorage, range: NSRange(location: start, length: pos - start), clipRange: clipRange)
+                continue
+            }
+
+            // Backtick strings (JS, TS, Go)
+            if ch == 0x60 /* '`' */ && profile.supportsBacktickString {
+                let start = pos
+                pos += 1
+                while pos < end {
+                    let c = ns.character(at: pos)
+                    if c == 0x5C && pos + 1 < end {
+                        pos += 2
+                        continue
+                    }
+                    pos += 1
+                    if c == 0x60 { break }
+                }
+                addColor(Theme.string, to: textStorage, range: NSRange(location: start, length: pos - start), clipRange: clipRange)
+                continue
+            }
+
+            // Single-quoted strings / char literals / Rust lifetimes
+            if ch == 0x27 /* '\'' */ {
+                if profile.supportsSingleQuoteString {
+                    let start = pos
+                    pos += 1
+                    while pos < end {
+                        let c = ns.character(at: pos)
+                        if c == 0x5C && pos + 1 < end {
+                            pos += 2
+                            continue
+                        }
+                        pos += 1
+                        if c == 0x27 || c == 0x0A { break }
+                    }
+                    addColor(Theme.string, to: textStorage, range: NSRange(location: start, length: pos - start), clipRange: clipRange)
+                    continue
+                } else if profile.supportsRustExtras {
+                    if pos + 1 < end {
+                        let next = ns.character(at: pos + 1)
+                        if next == 0x5C /* '\\' */ {
+                            let start = pos
+                            pos += 2
+                            while pos < end && ns.character(at: pos) != 0x27 && ns.character(at: pos) != 0x0A { pos += 1 }
+                            if pos < end && ns.character(at: pos) == 0x27 { pos += 1 }
+                            addColor(Theme.string, to: textStorage, range: NSRange(location: start, length: pos - start), clipRange: clipRange)
+                            continue
+                        } else if pos + 2 < end && ns.character(at: pos + 2) == 0x27 {
+                            addColor(Theme.string, to: textStorage, range: NSRange(location: pos, length: 3), clipRange: clipRange)
+                            pos += 3
+                            continue
+                        } else if isIdentStart(next, allowDollar: false) {
+                            let start = pos
+                            pos += 2
+                            while pos < end && isIdentContinue(ns.character(at: pos), allowDollar: false) { pos += 1 }
+                            addColor(Theme.attribute, to: textStorage, range: NSRange(location: start, length: pos - start), clipRange: clipRange)
+                            continue
+                        }
+                    }
+                }
+            }
+
+            // Attributes / decorators (@foo, #foo, #[...])
+            if (ch == 0x40 /* '@' */ && profile.supportsAtAttribute) || (ch == 0x23 /* '#' */ && profile.supportsHashAttribute) {
+                if pos + 1 < end && isIdentStart(ns.character(at: pos + 1), allowDollar: profile.allowDollarIdent) {
+                    let start = pos
+                    pos += 2
+                    while pos < end && isIdentContinue(ns.character(at: pos), allowDollar: profile.allowDollarIdent) { pos += 1 }
+                    addColor(Theme.attribute, to: textStorage, range: NSRange(location: start, length: pos - start), clipRange: clipRange)
+                    continue
+                }
+            }
+
+            if ch == 0x23 /* '#' */ && profile.supportsRustExtras {
+                var check = pos + 1
+                if check < end && ns.character(at: check) == 0x21 { check += 1 }
+                if check < end && ns.character(at: check) == 0x5B /* '[' */ {
+                    let start = pos
+                    var scan = check + 1
+                    if scan < end && isIdentStart(ns.character(at: scan), allowDollar: false) {
+                        scan += 1
+                        while scan < end {
+                            let c = ns.character(at: scan)
+                            if isIdentContinue(c, allowDollar: false) || c == 0x3A {
+                                scan += 1
+                            } else {
+                                break
+                            }
+                        }
+                        addColor(Theme.attribute, to: textStorage, range: NSRange(location: start, length: scan - start), clipRange: clipRange)
+                        pos = scan
+                        continue
+                    }
+                }
+            }
+
+            // Numeric literals
+            if isDigit(ch) {
+                let start = pos
+                if ch == 0x30 /* '0' */ && pos + 1 < end {
+                    let prefix = ns.character(at: pos + 1)
+                    if prefix == 0x78 || prefix == 0x58 /* x/X */ {
+                        pos += 2
+                        while pos < end && (isHexDigit(ns.character(at: pos)) || ns.character(at: pos) == 0x5F) { pos += 1 }
+                    } else if prefix == 0x62 || prefix == 0x42 /* b/B */ {
+                        pos += 2
+                        while pos < end && (ns.character(at: pos) == 0x30 || ns.character(at: pos) == 0x31 || ns.character(at: pos) == 0x5F) { pos += 1 }
+                    } else if prefix == 0x6F || prefix == 0x4F /* o/O */ {
+                        pos += 2
+                        while pos < end && ((ns.character(at: pos) >= 0x30 && ns.character(at: pos) <= 0x37) || ns.character(at: pos) == 0x5F) { pos += 1 }
+                    } else {
+                        pos += 1
+                        while pos < end && (isDigit(ns.character(at: pos)) || ns.character(at: pos) == 0x5F) { pos += 1 }
+                    }
+                } else {
+                    pos += 1
+                    while pos < end && (isDigit(ns.character(at: pos)) || ns.character(at: pos) == 0x5F) { pos += 1 }
+                }
+                if pos < end && ns.character(at: pos) == 0x2E /* '.' */ && pos + 1 < end && isDigit(ns.character(at: pos + 1)) {
+                    pos += 1
+                    while pos < end && (isDigit(ns.character(at: pos)) || ns.character(at: pos) == 0x5F) { pos += 1 }
+                }
+                if pos < end && (ns.character(at: pos) == 0x65 || ns.character(at: pos) == 0x45 || ns.character(at: pos) == 0x70 || ns.character(at: pos) == 0x50) {
+                    var exp = pos + 1
+                    if exp < end && (ns.character(at: exp) == 0x2B || ns.character(at: exp) == 0x2D) { exp += 1 }
+                    if exp < end && isDigit(ns.character(at: exp)) {
+                        pos = exp + 1
+                        while pos < end && (isDigit(ns.character(at: pos)) || ns.character(at: pos) == 0x5F) { pos += 1 }
+                    }
+                }
+                while pos < end && isIdentStart(ns.character(at: pos), allowDollar: false) { pos += 1 }
+                addColor(Theme.number, to: textStorage, range: NSRange(location: start, length: pos - start), clipRange: clipRange)
+                continue
+            }
+
+            // Identifiers, keywords, builtins, types, functions, and Rust raw strings
+            if isIdentStart(ch, allowDollar: profile.allowDollarIdent) {
+                let start = pos
+                pos += 1
+                while pos < end && isIdentContinue(ns.character(at: pos), allowDollar: profile.allowDollarIdent) {
+                    pos += 1
+                }
+                let identRange = NSRange(location: start, length: pos - start)
+                let word = ns.substring(with: identRange)
+
+                // Rust raw strings: r"...", r#"..."#, br#"..."#, cr"..."
+                if profile.supportsRustExtras && (word == "r" || word == "br" || word == "cr") && pos < end {
+                    var hashCount = 0
+                    var scan = pos
+                    while scan < end && ns.character(at: scan) == 0x23 {
+                        hashCount += 1
+                        scan += 1
+                    }
+                    if scan < end && ns.character(at: scan) == 0x22 {
+                        scan += 1
+                        while scan < end {
+                            if ns.character(at: scan) == 0x22 {
+                                var matchedHashes = 0
+                                while matchedHashes < hashCount && scan + 1 + matchedHashes < end && ns.character(at: scan + 1 + matchedHashes) == 0x23 {
+                                    matchedHashes += 1
+                                }
+                                if matchedHashes == hashCount {
+                                    scan += 1 + hashCount
+                                    break
+                                }
+                            }
+                            scan += 1
+                        }
+                        addColor(Theme.string, to: textStorage, range: NSRange(location: start, length: scan - start), clipRange: clipRange)
+                        pos = scan
+                        continue
+                    }
+                }
+
+                if profile.keywords.contains(word) {
+                    addColor(Theme.keyword, to: textStorage, range: identRange, clipRange: clipRange)
+                } else if profile.builtins.contains(word) {
+                    addColor(Theme.typeOrTag, to: textStorage, range: identRange, clipRange: clipRange)
+                } else if profile.supportsRustExtras && pos < end && ns.character(at: pos) == 0x21 /* '!' */ {
+                    pos += 1
+                    addColor(Theme.function, to: textStorage, range: NSRange(location: start, length: pos - start), clipRange: clipRange)
+                } else {
+                    var look = pos
+                    while look < end && (ns.character(at: look) == 0x20 || ns.character(at: look) == 0x09) { look += 1 }
+                    if look < end && ns.character(at: look) == 0x28 /* '(' */ {
+                        addColor(Theme.function, to: textStorage, range: identRange, clipRange: clipRange)
+                    } else if profile.supportsPropertyColon && look < end && (ns.character(at: look) == 0x3A || (ns.character(at: look) == 0x3F && look + 1 < end && ns.character(at: look + 1) == 0x3A)) {
+                        let colonPos = ns.character(at: look) == 0x3F ? look + 1 : look
+                        let isDoubleColon = colonPos + 1 < end && ns.character(at: colonPos + 1) == 0x3A
+                        if !isDoubleColon {
+                            addColor(Theme.attribute, to: textStorage, range: identRange, clipRange: clipRange)
+                        } else if profile.highlightPascalCase && ch >= 0x41 && ch <= 0x5A {
+                            addColor(Theme.typeOrTag, to: textStorage, range: identRange, clipRange: clipRange)
+                        }
+                    } else if profile.highlightPascalCase && ch >= 0x41 && ch <= 0x5A {
+                        addColor(Theme.typeOrTag, to: textStorage, range: identRange, clipRange: clipRange)
+                    }
+                }
+                continue
+            }
+
+            pos += 1
         }
     }
 
@@ -728,8 +1142,7 @@ final class SyntaxHighlighter {
                             applyRules(cssRules, to: textStorage, string: string, range: evalRange, clipRange: intersectedInner)
                             applyLiteralsAndComments(cssLiteralCommentRule, to: textStorage, string: string, range: evalRange, clipRange: intersectedInner)
                         } else {
-                            applyRules(jsRules, to: textStorage, string: string, range: evalRange, clipRange: intersectedInner)
-                            applyLiteralsAndComments(jsLiteralCommentRule, to: textStorage, string: string, range: evalRange, clipRange: intersectedInner)
+                            highlightCStyle(textStorage: textStorage, string: string, range: evalRange, clipRange: intersectedInner, profile: jsProfile)
                         }
                     }
                     pos = closeLoc

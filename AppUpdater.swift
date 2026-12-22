@@ -520,7 +520,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
         return stagedAppURL
     }
 
-    private static func findAppBundle(in directory: URL) -> URL? {
+    static func findAppBundle(in directory: URL) -> URL? {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
             return nil
@@ -541,7 +541,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
         return nil
     }
 
-    private static func verifyAppBundle(at appURL: URL) throws {
+    static func verifyAppBundle(at appURL: URL, expectedBundleID: String? = Bundle.main.bundleIdentifier) throws {
         let fm = FileManager.default
         let infoURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard let plistData = try? Data(contentsOf: infoURL),
@@ -549,7 +549,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
             throw UpdaterError.invalidArchive("Downloaded app is missing a valid Info.plist.")
         }
 
-        if let expectedID = Bundle.main.bundleIdentifier,
+        if let expectedID = expectedBundleID,
            let actualID = plist["CFBundleIdentifier"] as? String,
            expectedID != actualID {
             throw UpdaterError.invalidArchive("Bundle identifier mismatch (\(actualID) != \(expectedID)).")
