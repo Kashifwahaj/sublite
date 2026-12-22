@@ -66,6 +66,7 @@ APP_SOURCES=(
     "GlobalSearchPanel.swift"
     "ProjectTint.swift"
     "RecentProjects.swift"
+    "EditorSettings.swift"
     "AppUpdater.swift"
     "TerminalView.swift"
     "WebViewPane.swift"

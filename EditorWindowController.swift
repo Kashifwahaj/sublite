@@ -62,6 +62,8 @@ final class DropContainerView: NSView {
 
 final class EditorTextView: NSTextView {
     var onDropURLs: (([URL]) -> Void)?
+    var isCodeLanguageProvider: (() -> Bool)?
+    var settingsStore: EditorSettingsStore = .shared
 
     private func fileURLs(from sender: NSDraggingInfo) -> [URL]? {
         guard let urls = sender.draggingPasteboard.readObjects(
@@ -142,6 +144,230 @@ final class EditorTextView: NSTextView {
             }
         }
     }
+
+    // MARK: - Code Auto-Indent & Multi-Line Tab/Backtab
+
+    override func doCommand(by selector: Selector) {
+        if selector == #selector(NSResponder.insertNewline(_:)),
+           settingsStore.isAutoIndentEnabled,
+           (isCodeLanguageProvider?() ?? false),
+           handleCodeAutoIndentOnNewline() {
+            return
+        }
+        if selector == #selector(NSResponder.insertTab(_:)),
+           settingsStore.isMultiLineTabIndentEnabled,
+           handleMultiLineTabIndent() {
+            return
+        }
+        if selector == #selector(NSResponder.insertBacktab(_:)),
+           settingsStore.isMultiLineTabIndentEnabled,
+           handleBacktabUnindent() {
+            return
+        }
+        super.doCommand(by: selector)
+    }
+
+    private func leadingHorizontalWhitespace(in line: String, maxUTF16Length: Int) -> String {
+        var result = ""
+        var count = 0
+        for ch in line {
+            guard ch == " " || ch == "\t" else { break }
+            let charLen = String(ch).utf16.count
+            if count + charLen > maxUTF16Length { break }
+            result.append(ch)
+            count += charLen
+        }
+        return result
+    }
+
+    private func handleCodeAutoIndentOnNewline() -> Bool {
+        let nsText = string as NSString
+        let sel = selectedRange()
+        guard sel.location != NSNotFound, sel.location + sel.length <= nsText.length else {
+            return false
+        }
+
+        let lineRange = nsText.lineRange(for: NSRange(location: sel.location, length: 0))
+        let lineText = nsText.substring(with: lineRange)
+        let cursorOffsetInLine = sel.location - lineRange.location
+        let baseIndent = leadingHorizontalWhitespace(in: lineText, maxUTF16Length: cursorOffsetInLine)
+
+        if sel.length == 0 {
+            let beforeCursorInLine = nsText.substring(with: NSRange(location: lineRange.location, length: cursorOffsetInLine))
+            var lineContentEnd = NSMaxRange(lineRange)
+            while lineContentEnd > lineRange.location {
+                let ch = nsText.character(at: lineContentEnd - 1)
+                if ch == 0x0A || ch == 0x0D {
+                    lineContentEnd -= 1
+                } else {
+                    break
+                }
+            }
+            let afterLen = max(0, lineContentEnd - sel.location)
+            let afterCursorInLine = nsText.substring(with: NSRange(location: sel.location, length: afterLen))
+
+            let trimmedBefore = trimTrailingHorizontalWhitespace(beforeCursorInLine)
+            let trimmedAfter = trimLeadingHorizontalWhitespace(afterCursorInLine)
+
+            let bracketPairs: [Character: Character] = ["{": "}", "(": ")", "[": "]"]
+            if let openChar = trimmedBefore.last,
+               let expectedClose = bracketPairs[openChar],
+               trimmedAfter.first == expectedClose {
+                let trailingSpacesBefore = beforeCursorInLine.utf16.count - trimmedBefore.utf16.count
+                let leadingSpacesAfter = afterCursorInLine.utf16.count - trimmedAfter.utf16.count
+                let replaceRange = NSRange(
+                    location: sel.location - trailingSpacesBefore,
+                    length: trailingSpacesBefore + leadingSpacesAfter
+                )
+                let insertion = "\n\(baseIndent)\t\n\(baseIndent)"
+                let newCursor = replaceRange.location + 1 + baseIndent.utf16.count + 1
+                return applyTextEdit(in: replaceRange, replacement: insertion, newSelection: NSRange(location: newCursor, length: 0))
+            }
+
+            if let lastBefore = trimmedBefore.last, bracketPairs[lastBefore] != nil {
+                let insertion = "\n\(baseIndent)\t"
+                let newCursor = sel.location + insertion.utf16.count
+                return applyTextEdit(in: sel, replacement: insertion, newSelection: NSRange(location: newCursor, length: 0))
+            }
+        }
+
+        let insertion = "\n\(baseIndent)"
+        let newCursor = sel.location + insertion.utf16.count
+        return applyTextEdit(in: sel, replacement: insertion, newSelection: NSRange(location: newCursor, length: 0))
+    }
+
+    private func trimTrailingHorizontalWhitespace(_ s: String) -> String {
+        var result = s
+        while let last = result.last, last == " " || last == "\t" {
+            result.removeLast()
+        }
+        return result
+    }
+
+    private func trimLeadingHorizontalWhitespace(_ s: String) -> String {
+        var result = s
+        while let first = result.first, first == " " || first == "\t" {
+            result.removeFirst()
+        }
+        return result
+    }
+
+    private func affectedLineRange(for selection: NSRange, in nsText: NSString) -> (lineRange: NSRange, isMultiLine: Bool) {
+        guard selection.length > 0 else {
+            return (nsText.lineRange(for: selection), false)
+        }
+        var effectiveEnd = NSMaxRange(selection)
+        if effectiveEnd > selection.location {
+            let lastChar = nsText.character(at: effectiveEnd - 1)
+            if lastChar == 0x0A || lastChar == 0x0D {
+                effectiveEnd -= 1
+            }
+        }
+        let effectiveRange = NSRange(location: selection.location, length: max(0, effectiveEnd - selection.location))
+        let lineRange = nsText.lineRange(for: effectiveRange)
+        let selectedSub = nsText.substring(with: effectiveRange)
+        let isMultiLine = selectedSub.contains("\n") || selectedSub.contains("\r")
+        return (lineRange, isMultiLine)
+    }
+
+    private func handleMultiLineTabIndent() -> Bool {
+        let nsText = string as NSString
+        let sel = selectedRange()
+        guard sel.location != NSNotFound, sel.length > 0, sel.location + sel.length <= nsText.length else {
+            return false
+        }
+        let (lineRange, isMultiLine) = affectedLineRange(for: sel, in: nsText)
+        guard isMultiLine else { return false }
+
+        var updated = ""
+        var lineCount = 0
+        var pos = lineRange.location
+        let end = NSMaxRange(lineRange)
+
+        while pos < end {
+            let singleLine = nsText.lineRange(for: NSRange(location: pos, length: 0))
+            updated.append("\t")
+            updated.append(nsText.substring(with: singleLine))
+            lineCount += 1
+            pos = NSMaxRange(singleLine)
+        }
+
+        let newSelLocation: Int
+        let newSelLength: Int
+        if sel.location == lineRange.location {
+            newSelLocation = sel.location
+            newSelLength = sel.length + lineCount
+        } else {
+            newSelLocation = sel.location + 1
+            newSelLength = sel.length + max(0, lineCount - 1)
+        }
+
+        return applyTextEdit(in: lineRange, replacement: updated, newSelection: NSRange(location: newSelLocation, length: newSelLength))
+    }
+
+    private func handleBacktabUnindent() -> Bool {
+        let nsText = string as NSString
+        let sel = selectedRange()
+        guard sel.location != NSNotFound, sel.location + sel.length <= nsText.length else {
+            return false
+        }
+        let (lineRange, _) = affectedLineRange(for: sel, in: nsText)
+
+        var updated = ""
+        var totalRemoved = 0
+        var removedOnFirstLine = 0
+        var isFirstLine = true
+        var pos = lineRange.location
+        let end = NSMaxRange(lineRange)
+
+        // Handle empty text or cursor at trailing empty line after final newline
+        if pos == end {
+            return true
+        }
+
+        while pos < end {
+            let singleLine = nsText.lineRange(for: NSRange(location: pos, length: 0))
+            let lineStr = nsText.substring(with: singleLine)
+            var removeCount = 0
+            if lineStr.hasPrefix("\t") {
+                removeCount = 1
+            } else {
+                for ch in lineStr {
+                    if ch == " " && removeCount < 4 {
+                        removeCount += 1
+                    } else {
+                        break
+                    }
+                }
+            }
+            if isFirstLine {
+                removedOnFirstLine = removeCount
+                isFirstLine = false
+            }
+            totalRemoved += removeCount
+            updated.append(String(lineStr.dropFirst(removeCount)))
+            pos = NSMaxRange(singleLine)
+        }
+
+        guard totalRemoved > 0 else { return true }
+
+        let offsetInFirstLine = sel.location - lineRange.location
+        let removedBeforeSelStart = min(offsetInFirstLine, removedOnFirstLine)
+        let newSelLocation = max(lineRange.location, sel.location - removedBeforeSelStart)
+        let removedInsideSelection = max(0, totalRemoved - removedBeforeSelStart)
+        let newSelLength = sel.length == 0 ? 0 : max(0, sel.length - removedInsideSelection)
+
+        return applyTextEdit(in: lineRange, replacement: updated, newSelection: NSRange(location: newSelLocation, length: newSelLength))
+    }
+
+    private func applyTextEdit(in range: NSRange, replacement: String, newSelection: NSRange) -> Bool {
+        if shouldChangeText(in: range, replacementString: replacement) {
+            textStorage?.replaceCharacters(in: range, with: replacement)
+            didChangeText()
+            setSelectedRange(newSelection)
+        }
+        return true
+    }
 }
 
 final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSplitViewDelegate {
@@ -177,6 +403,12 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
     private let hideBottomBarBtn = HandCursorButton(
         image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Hide Bottom Bar")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)) ?? NSImage(),
+        target: nil,
+        action: nil
+    )
+    private let settingsBtn = HandCursorButton(
+        image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)) ?? NSImage(),
         target: nil,
         action: nil
     )
@@ -387,6 +619,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         textView.textContainer?.widthTracksTextView = false
         textView.delegate = self
         textView.onDropURLs = { [weak self] urls in self?.handleIncomingURLs(urls) }
+        textView.isCodeLanguageProvider = { [weak self] in self?.currentLanguage.isCodeFile ?? false }
 
         editorScrollView.documentView = textView
         editorScrollView.hasVerticalScroller = true
@@ -655,6 +888,15 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         hideBottomBarBtn.translatesAutoresizingMaskIntoConstraints = false
         statusBar.addSubview(hideBottomBarBtn)
 
+        settingsBtn.isBordered = false
+        settingsBtn.imagePosition = .imageOnly
+        settingsBtn.contentTintColor = NSColor(white: 0.68, alpha: 1.0)
+        settingsBtn.toolTip = "Settings (⌘,)"
+        settingsBtn.target = self
+        settingsBtn.action = #selector(settingsButtonClicked)
+        settingsBtn.translatesAutoresizingMaskIntoConstraints = false
+        statusBar.addSubview(settingsBtn)
+
         htmlBrowserTargetBtn.isBordered = false
         htmlBrowserTargetBtn.imagePosition = .imageOnly
         htmlBrowserTargetBtn.imageScaling = .scaleProportionallyDown
@@ -691,7 +933,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
         pathLabelTrailingToPreviewConstraint = leftStatusStack.trailingAnchor.constraint(lessThanOrEqualTo: previewBtn.leadingAnchor, constant: -12)
         pathLabelTrailingToSidebarConstraint = leftStatusStack.trailingAnchor.constraint(lessThanOrEqualTo: sidebarSideBtn.leadingAnchor, constant: -12)
         encodingTrailingToTintConstraint = encodingLabel.trailingAnchor.constraint(equalTo: projectTintBtn.leadingAnchor, constant: -8)
-        encodingTrailingToHideBtnConstraint = encodingLabel.trailingAnchor.constraint(equalTo: hideBottomBarBtn.leadingAnchor, constant: -8)
+        encodingTrailingToHideBtnConstraint = encodingLabel.trailingAnchor.constraint(equalTo: settingsBtn.leadingAnchor, constant: -8)
 
         NSLayoutConstraint.activate([
             statusTopBorder.topAnchor.constraint(equalTo: statusBar.topAnchor),
@@ -709,7 +951,12 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
             hideBottomBarBtn.widthAnchor.constraint(equalToConstant: 20),
             hideBottomBarBtn.heightAnchor.constraint(equalToConstant: 20),
 
-            projectTintBtn.trailingAnchor.constraint(equalTo: hideBottomBarBtn.leadingAnchor, constant: -6),
+            settingsBtn.trailingAnchor.constraint(equalTo: hideBottomBarBtn.leadingAnchor, constant: -4),
+            settingsBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            settingsBtn.widthAnchor.constraint(equalToConstant: 20),
+            settingsBtn.heightAnchor.constraint(equalToConstant: 20),
+
+            projectTintBtn.trailingAnchor.constraint(equalTo: settingsBtn.leadingAnchor, constant: -4),
             projectTintBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
             projectTintBtn.widthAnchor.constraint(equalToConstant: 20),
             projectTintBtn.heightAnchor.constraint(equalToConstant: 20),
@@ -2013,6 +2260,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSSp
 
     @objc private func hideBottomBarButtonClicked() {
         toggleBottomBar()
+    }
+
+    @objc private func settingsButtonClicked() {
+        SettingsWindowController.shared.showSettings()
     }
 
     func toggleBottomBar() {

@@ -33,6 +33,15 @@ enum CodeLanguage: String, CaseIterable {
     case markdown = "Markdown"
     case mermaid = "Mermaid"
 
+    var isCodeFile: Bool {
+        switch self {
+        case .plainText, .markdown, .mermaid:
+            return false
+        case .html, .css, .javascript, .typescript, .json, .java, .swift, .rust, .go:
+            return true
+        }
+    }
+
     static func detect(from url: URL?) -> CodeLanguage {
         guard let ext = url?.pathExtension.lowercased() else { return .plainText }
         switch ext {

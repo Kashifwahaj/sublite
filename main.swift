@@ -245,6 +245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         appMenu.addItem(withTitle: "About SubLite", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(withTitle: "Check for Updates...", action: #selector(checkForUpdates), keyEquivalent: "")
         appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Settings...", action: #selector(showSettings), keyEquivalent: ",")
+        appMenu.addItem(.separator())
         let reloadItem = NSMenuItem(title: "Reload App", action: #selector(reloadApp), keyEquivalent: "R")
         reloadItem.keyEquivalentModifierMask = [.command, .shift]
         appMenu.addItem(reloadItem)
@@ -343,6 +345,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func checkForUpdates() {
         AppUpdater.shared.checkForUpdates(interactive: true)
+    }
+
+    @objc private func showSettings() {
+        SettingsWindowController.shared.showSettings()
     }
 
     private func collectCurrentSession() -> [[String: String]] {
